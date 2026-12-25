@@ -51,12 +51,12 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Base {
     static final int VOICE = 7, ALLOW = 8;
-    static final String[][] TABS = {{"home", "Главная"}, {"marks", "Закладки"}, {"hist", "История"}, {"set", "Настройки"}};
+    static final String[][] TABS = {{"home", "Новая вкладка", "globe"}, {"marks", "Закладки", "star"}, {"hist", "История", "clock"}, {"set", "Настройки", "gear"}};
     static final String[][] SETS = {{"vpn", "VPN"}, {"page", "Страницы"}, {"look", "Оформление"}, {"upd", "Обновление"}};
     Data d; Vpn vpn; Updater upd;
     FrameLayout root, home, host, webBox, sheet;
     ImageView wallIv;
-    View topFade, vpnPill, privBtn;
+    View vpnPill, privBtn;
     TextView clock, date, vpnText, toastV;
     GradientDrawable dot;
     Ui.Nav top, tabs, setCol;
@@ -65,7 +65,7 @@ public class MainActivity extends Base {
     Cursor cur;
     View bar, full, before;
     WebChromeClient.CustomViewCallback fullCb;
-    String tab = "home", set = "vpn", panel = "";
+    String tab = "home", cat = "all", set = "vpn", panel = "";
     final Map<String, String> mem = new HashMap<>();
     boolean priv, okLong, okDown, busy;
     long checked;
@@ -76,16 +76,16 @@ public class MainActivity extends Base {
         initLook(d.num("wall", 6));
         root = new FrameLayout(this);
         home = frame(); wallIv = new ImageView(this); wallIv.setScaleType(ImageView.ScaleType.MATRIX);
-        host = frame(); topFade = new View(this); topFade.setAlpha(0); top = hbox();
+        host = frame(); top = vbox();
         home.addView(wallIv, fp(-1, -1, 0, 0, 0, 0, 0)); home.addView(host, fp(-1, -1, 0, 0, 0, 0, 0));
-        home.addView(topFade, fp(-1, 168, 0, 0, 0, 0, 0)); home.addView(top, fp(1920 - 2 * SIDE, 72, 0, SIDE, 40, 0, 0));
+        home.addView(top, fp(-1, HEAD, 0, 0, 0, 0, 0));
         webBox = new FrameLayout(this); webBox.setBackgroundColor(Color.BLACK); webBox.setVisibility(View.GONE);
         sheet = frame(); sheet.setVisibility(View.GONE);
         toastV = text("", 22, 2, Color.WHITE); toastV.setGravity(Gravity.CENTER); toastV.setPadding(px(28), 0, px(28), 0); toastV.setAlpha(0);
         root.addView(home); root.addView(webBox); root.addView(sheet); root.addView(toastV, fp(-2, 60, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0, 0, 28));
         setContentView(root);
-        top.miss = (f, dir) -> dir == View.FOCUS_DOWN ? entry() : f;
         paint();
+        root.post(() -> { View e = entry(); if (e != null && !webShown() && sheet.getVisibility() != View.VISIBLE) e.requestFocus(); });
         vpn.changed = this::showVpn;
         upd.cb = (s, v, p) -> onUpdate(s, v, p);
         String u = getIntent().getDataString();
@@ -99,19 +99,16 @@ public class MainActivity extends Base {
     void paint() {
         initLook(d.num("wall", 6));
         root.setBackgroundColor(c("stagebg"));
-        String[] f = th.optString("fade").split(",");
-        int fc = Color.rgb(Integer.parseInt(f[0].trim()), Integer.parseInt(f[1].trim()), Integer.parseInt(f[2].trim()));
-        topFade.setBackground(new Ui.Lin(180, new int[]{fc, Ui.alpha(fc, .97f), Ui.alpha(fc, 0)}, new float[]{0, .62f, 1}, 0));
         toastV.setBackground(round(c("sheet"), c("line"), 1, 30)); toastV.setTextColor(c("ink"));
         buildTop(); render(null); wall();
     }
 
     void wall() {
         int idx = d.num("wall", 6), w = getResources().getDisplayMetrics().widthPixels, hh = getResources().getDisplayMetrics().heightPixels;
-        File f = new File(getCacheDir(), "wall_" + idx + "_" + w + "x" + hh + ".png");
+        File f = new File(getCacheDir(), "wallb_" + idx + "_" + w + "x" + hh + ".png");
         new Thread(() -> {
             Bitmap b = Data.get(f);
-            if (b == null) { b = Wall.finish(Wall.paint(idx, w, hh), 0, 0); d.put(f, b, true); }
+            if (b == null) { b = Wall.finish(Wall.paint(idx, w, hh), 20, .38f); d.put(f, b, true); }
             Bitmap r = b;
             h.post(() -> {
                 if (idx != d.num("wall", 6)) return;
@@ -141,43 +138,48 @@ public class MainActivity extends Base {
         toastV.animate().alpha(1).translationY(0).setStartDelay(0).setDuration(160).withEndAction(() -> toastV.animate().alpha(0).setStartDelay(3200).setDuration(200).start()).start();
     }
 
-    // ---------------------------------------------------------------- top bar
+    // ---------------------------------------------------------------- browser header: tabs, then the toolbar with the address bar
     void buildTop() {
         top.removeAllViews();
-        LinearLayout l = hbox(), pill = hbox(), rt = hbox();
-        pill.setPadding(px(24), 0, px(24), 0);
+        Ui.Nav strip = hbox(), bar = hbox();
+        strip.setPadding(px(SIDE - 24), px(20), px(SIDE), 0); strip.setGravity(Gravity.BOTTOM); strip.setBackgroundColor(c("stagebg"));
+        tabs = hbox();
+        for (String[] x : TABS) {
+            View[] me = new View[1];
+            View v = me[0] = tabView(x[2], x[1], () -> { View e = entry(); if (e != null) e.requestFocus(); }, on -> { if (on && me[0] != null && !busy && !tab.equals(x[0])) { mark(x[0]); h.removeCallbacks(flush); h.postDelayed(flush, 60); } });
+            v.setActivated(x[0].equals(tab)); repaint(v);
+            tabs.addView(v, lp(-2, 60, tabs.getChildCount() == 0 ? 0 : 8, 0, 0, 0));
+        }
+        strip.addView(tabs, lp(-2, 60)); strip.addView(space(), fill(1));
+        date = text("", 22, 1, c("mute")); strip.addView(date, lp(-2, 60, 0, 0, 22, 0));
+        clock = text("", 28, 2, c("ink")); strip.addView(clock, lp(-2, 60));
+        top.addView(strip, lp(-1, 80));
+
+        bar.setPadding(px(SIDE - 24), 0, px(SIDE - 24), 0); bar.setBackgroundColor(chrome());
+        LinearLayout pill = hbox(); pill.setPadding(px(24), 0, px(24), 0);
         View dv = new View(this); dot = round(AMBER, 0, 0, 6); dv.setBackground(dot); pill.addView(dv, lp(12, 12));
         vpnText = text("VPN", 22, 2, c("ink")); vpnText.setMaxWidth(px(230)); pill.addView(vpnText, lp(-2, -2, 12, 0, 0, 0));
         TextView vt = vpnText;
         vpnPill = act(pill, null, 1.04f, null, on -> { pill.setBackground(on ? round(c("fbg"), 0, 0, 30) : glass(30)); vt.setTextColor(on ? c("ffg") : c("ink")); }, this::vpnSheet);
-        l.addView(vpnPill, lp(-2, 60, 0, 0, 22, 0));
-        date = text("", 24, 1, c("mute")); l.addView(date, lp(-2, -2));
-        top.addView(l, fill(72));
-
-        tabs = hbox(); tabs.setPadding(px(6), px(6), px(6), px(6)); tabs.setBackground(glass(36));
-        for (String[] x : TABS) {
-            TextView v = text(x[1], 25, 1, c("mute")); v.setGravity(Gravity.CENTER); v.setPadding(px(30), 0, px(30), 0); v.setActivated(x[0].equals(tab));
-            act(v, null, 1.04f, null, on -> {
-                v.setBackground(on ? round(c("fbg"), 0, 0, 30) : v.isActivated() ? round(c("tabcur"), 0, 0, 30) : null);
-                v.setTextColor(on ? c("ffg") : v.isActivated() ? c("ink") : c("mute")); v.setTypeface(tf[v.isActivated() ? 2 : 1]);
-                if (on && !busy && !tab.equals(x[0])) { mark(x[0]); h.removeCallbacks(flush); h.postDelayed(flush, 60); }
-            }, () -> { View e = entry(); if (e != null) e.requestFocus(); });
-            tabs.addView(v, lp(-2, 60, tabs.getChildCount() == 0 ? 0 : 4, 0, 0, 0));
-        }
-        top.addView(tabs, lp(-2, 72));
-
-        rt.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        rt.addView(ccBtn("search", null, this::searchSheet), lp(60, 60, 22, 0, 0, 0));
-        rt.addView(ccBtn("mic", null, this::voice), lp(60, 60, 22, 0, 0, 0));
+        bar.addView(vpnPill, lp(-2, 60, 0, 0, 18, 0));
+        address = omnibox("search", priv ? "Приватный поиск или адрес сайта" : "Введите запрос или адрес сайта", null, null, this::searchSheet);
+        bar.addView(address, fill(60));
+        bar.addView(ccBtn("mic", null, this::voice), lp(60, 60, 18, 0, 0, 0));
         privBtn = ccBtn("priv", null, () -> setPrivate(!priv)); privBtn.setActivated(priv); repaint(privBtn);
-        rt.addView(privBtn, lp(60, 60, 22, 0, 0, 0));
-        clock = text("", 30, 2, c("ink")); clock.setLetterSpacing(-0.02f); rt.addView(clock, lp(-2, -2, 22, 0, 0, 0));
-        top.addView(rt, fill(72));
+        bar.addView(privBtn, lp(60, 60, 18, 0, 0, 0));
+        top.addView(bar, lp(-1, 92));
+        View ln = new View(this); ln.setBackgroundColor(c("line")); top.addView(ln, lp(-1, 1));
+        tabs.miss = (f, dir) -> dir == View.FOCUS_DOWN ? address : f;
+        bar.miss = (f, dir) -> dir == View.FOCUS_UP ? tabView() : dir == View.FOCUS_DOWN ? entry() : f;
         tick.run(); showVpn();
     }
+    View address;
+    static final int HEAD = 173;
     void mark(String t) {
+        boolean was = busy; busy = true;   // repainting the focused tab must not select it again
         tab = t;
         for (int i = 0; i < TABS.length; i++) { View v = tabs.getChildAt(i); boolean on = TABS[i][0].equals(t); if (v.isActivated() != on) { v.setActivated(on); repaint(v); } }
+        busy = was;
     }
     View tabView() { for (int i = 0; i < TABS.length; i++) if (TABS[i][0].equals(tab)) return tabs.getChildAt(i); return tabs.getChildAt(0); }
     final Runnable flush = () -> render(null);
@@ -191,26 +193,25 @@ public class MainActivity extends Base {
         shown = tab;
         home.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS); busy = true;
         host.removeAllViews(); setCol = null;
-        page = new Ui.Slide(this, false, px(150), px(80));
+        page = new Ui.Slide(this, false, px(HEAD + 40), px(60));
         Ui.Slide p = page;
-        p.moved = () -> { topFade.animate().alpha(p.goal > 8 ? 1 : 0).setDuration(250).start(); };
-        p.miss = (f, dir) -> dir == View.FOCUS_UP ? tabView() : f;
-        topFade.setAlpha(0);
+        p.miss = (f, dir) -> dir == View.FOCUS_UP ? address : f;
         Ui.Nav col = vbox(); page.addView(col, new FrameLayout.LayoutParams(-1, -2));
         host.addView(page, fp(-1, -1, 0, 0, 0, 0, 0));
         if ("home".equals(tab)) homePage(col); else if ("set".equals(tab)) setPage(col); else listPage(col, tab);
         busy = false; home.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         if (sheet.getVisibility() == View.VISIBLE) home.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-        if (focus != null) { View v = byId(page, focus); if (v == null) v = first(page); if (v == null) v = tabView(); v.requestFocus(); }
+        if (focus != null) { View v = byId(page, focus); if (v == null) v = entry(); if (v == null) v = tabView(); v.requestFocus(); }
         else if (keep > 0) page.post(() -> p.to(keep, true));
         if (changed) { host.setAlpha(.55f); host.setTranslationY(px(8)); host.animate().alpha(1).translationY(0).setDuration(200).setInterpolator(dec).start(); }
     }
     /** Where Down from the top bar leads. */
-    View entry() { if ("set".equals(tab)) { View v = byId(page, "c-" + set); if (v != null) return v; } return first(page); }
+    View entry() { if ("home".equals(tab)) { View v = byId(page, "s-" + firstSite()); if (v != null) return v; } if ("set".equals(tab)) { View v = byId(page, "c-" + set); if (v != null) return v; } return first(page); }
 
+    String firstSite() { for (String[] s : Sites.ALL) if ("all".equals(cat) || (" " + s[5] + " ").contains(" " + cat + " ")) return s[2]; return ""; }
     static String logo(String url) { String x = Data.host(url); for (String[] s : Sites.ALL) if (Data.host(s[1]).replaceFirst("^hd\\.", "").equals(x.replaceFirst("^(hd|m)\\.", ""))) return s[2]; return null; }
     View pageTile(Data.Page p, String key) {
-        View v = pageTile(p.t, Data.host(p.u), d.shot(p.u), logo(p.u), "p-" + p.u, () -> open(p.u));
+        View v = pageTile(p.t, Data.host(p.u), d.shot(p.u), d.icon(p.u), logo(p.u), "p-" + p.u, () -> open(p.u));
         v.setOnLongClickListener(x -> {
             List<Data.Page> l = d.list(key); int i = 0; while (i < l.size() && !l.get(i).u.equals(p.u)) i++;
             String next = i + 1 < l.size() ? "p-" + l.get(i + 1).u : i > 0 && l.size() > 1 ? "p-" + l.get(i - 1).u : "";   // never land on "clear history"
@@ -220,40 +221,29 @@ public class MainActivity extends Base {
     }
 
     void homePage(LinearLayout col) {
+        LinearLayout chips = hbox(); chips.setTag("hero"); chips.setPadding(px(SIDE), 0, px(SIDE), 0);
+        for (String[] x : Sites.CATS) {
+            View v = chip(x[1], "k-" + x[0], () -> { cat = x[0]; render("k-" + x[0]); });
+            v.setActivated(x[0].equals(cat)); repaint(v);
+            chips.addView(v, lp(-2, 56, chips.getChildCount() == 0 ? 0 : 14, 0, 0, 0));
+        }
+        col.addView(chips, lp(-1, 56, 0, HEAD + 34, 0, 34));
+        LinearLayout in = vbox(); col.addView(in, lp(-1, -2, SIDE, 0, SIDE, 44));
+        Grid g = new Grid(in, 8, DIAL, DIAL + 44, 102.8f, 26);
+        for (String[] s : Sites.ALL) if ("all".equals(cat) || (" " + s[5] + " ").contains(" " + cat + " ")) g.add(dial(s, "s-" + s[2], () -> open(s[1])));
         List<Data.Page> r = d.list("hist");
-        Data.Page last = priv || r.isEmpty() ? null : r.get(0);
-        int hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        String hi = priv ? "Приватный режим" : hr < 5 ? "Доброй ночи" : hr < 12 ? "Доброе утро" : hr < 18 ? "Добрый день" : "Добрый вечер";
-        LinearLayout in = vbox(); in.setTag("hero"); in.setGravity(Gravity.BOTTOM); in.setPadding(px(SIDE), 0, px(SIDE), px(48));
-        if (last != null && d.shot(last.u).exists()) {
-            ImageView iv = new ImageView(this); iv.setScaleType(ImageView.ScaleType.CENTER_CROP); iv.setBackgroundColor(0xFF1C1C1E); Ui.clipRound(iv, px(16)); load(iv, d.shot(last.u));
-            in.addView(iv, lp(176, 99, 0, 0, 0, 20));
-        }
-        in.addView(text(last != null ? "Последняя страница · " + Data.host(last.u) : "Glass Browser", 22, 2, c("kick")), lp(-1, 30, 0, 0, 0, 2));
-        String t = last != null ? last.t : hi;
-        TextView h1 = text(t, t.length() > 34 ? 60 : 84, 3, c("ink")); h1.setLetterSpacing(-0.035f); in.addView(h1, lp(-1, t.length() > 34 ? 78 : 104));
-        in.addView(text(last != null ? "Нажмите «Продолжить», чтобы вернуться" : priv ? "История не сохраняется, входы сотрутся при выключении" : "Выберите сайт ниже или введите адрес", 22, 1, c("mute")), lp(-1, 30, 0, 6, 0, 32));
-        LinearLayout b = hbox();
-        if (last != null) b.addView(button("play", "Продолжить", "h-go", true, () -> open(last.u)), lp(-2, 68, 0, 0, 18, 0));
-        b.addView(button("search", "Поиск или адрес сайта", "h-find", last == null, this::searchSheet), lp(-2, 68));
-        in.addView(b, lp(-1, 68));
-        col.addView(in, lp(-1, 640));
-        for (String[] ct : Sites.CATS) {
-            LinearLayout row = section(col, ct[1]);
-            for (String[] s : Sites.ALL) if ((" " + s[5] + " ").contains(" " + ct[0] + " ")) addTile(row, siteTile(s, "s-" + ct[0] + s[2], () -> open(s[1])));
-            if ("film".equals(ct[0]) && !priv && r.size() > 1) { LinearLayout q = section(col, "Недавние страницы"); for (Data.Page p : r.subList(1, Math.min(13, r.size()))) addTile(q, pageTile(p, "hist")); }
-        }
-        col.addView(space(), lp(-1, 40));
+        if (!priv && !r.isEmpty()) { LinearLayout q = section(col, "Недавние страницы"); for (Data.Page p : r.subList(0, Math.min(12, r.size()))) addTile(q, pageTile(p, "hist")); }
+        col.addView(space(), lp(-1, 30));
     }
 
     void listPage(LinearLayout col, String key) {
         boolean m = "marks".equals(key); List<Data.Page> r = d.list(key);
-        col.addView(title(m ? "Закладки" : "История"), lp(-1, 76, SIDE, 145, SIDE, 3));
+        col.addView(title(m ? "Закладки" : "История"), lp(-1, 76, SIDE, HEAD + 34, SIDE, 3));
         col.addView(text(r.isEmpty() ? (m ? "Пока пусто. На странице удержите OK и нажмите звёздочку." : "Здесь появятся страницы, которые вы открывали.") : "Удержите OK на странице, чтобы убрать её из списка", 24, 0, c("mute")), lp(-1, 32, SIDE, 0, SIDE, 36));
         if (r.isEmpty()) return;
         LinearLayout in = vbox(); col.addView(in, lp(-1, -2, SIDE, 0, SIDE, 0));
         if (!m) { LinearLayout b = hbox(); b.addView(button("trash", "Очистить историю", "h-clear", false, () -> { d.clearHistory(); render(""); }), lp(-2, 68)); in.addView(b, lp(-1, 68, 0, 0, 0, 36)); }
-        Grid g = new Grid(in, 5);
+        Grid g = new Grid(in, 5, TILE_W, PAGE_H, GAP, GAP);
         for (Data.Page p : r) g.add(pageTile(p, key));
         col.addView(space(), lp(-1, 60));
     }
@@ -274,7 +264,7 @@ public class MainActivity extends Base {
         in.addView(l, lp(588, -2, SIDE - 28, 0, 0, 0));
         setCol = vbox(); setCol.miss = (f, dir) -> dir == View.FOCUS_LEFT ? byId(l, "c-" + set) : dir == View.FOCUS_UP ? null : f;
         LinearLayout.LayoutParams p = fill(-2); p.setMargins(px(60), 0, px(SIDE), 0); in.addView(setCol, p);
-        col.addView(in, lp(-1, 850, 0, 150, 0, 0));
+        col.addView(in, lp(-1, 1080 - HEAD - 34, 0, HEAD + 34, 0, 0));
         fillSet(false);
     }
     /** Fills the right column again, keeping the focus on the same line. */
@@ -310,7 +300,7 @@ public class MainActivity extends Base {
                 break;
             case "look":
                 head(l, "Обои и цвета");
-                LinearLayout w = vbox(); l.addView(w, lp(-1, -2, 28, 0, 0, 0)); Grid gr = new Grid(w, 3);
+                LinearLayout w = vbox(); l.addView(w, lp(-1, -2, 28, 0, 0, 0)); Grid gr = new Grid(w, 3, TILE_W, TILE_H, GAP, GAP);
                 for (int i : Themes.ORDER) gr.add(wallTile(i, i == d.num("wall", 6), "w-" + i, () -> { d.num("wall", i, true); paint(); View v = byId(page, "w-" + i); if (v != null) v.requestFocus(); }));
                 break;
             default:
@@ -387,7 +377,7 @@ public class MainActivity extends Base {
         for (String[] s : Sites.ALL) seen.add(Data.host(s[1]));
         int n = 0; for (String s : seen) { if (s.isEmpty()) continue; if (n++ == 9) break; fl.addView(chip(s, null, () -> open(s)), new ViewGroup.LayoutParams(-2, px(56))); }
         p.addView(fl, lp(-1, -2, 0, 26, 0, 0));
-        cover(p, fp(1500, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 60, 0, 0), false);
+        cover(p, fp(1500, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 64, 0, 0), false);
         e.requestFocus(); e.postDelayed(() -> { if (e.isAttachedToWindow()) keyboard(e, true); }, 200);
     }
     EditText field() {
@@ -548,20 +538,20 @@ public class MainActivity extends Base {
     void showBar() {
         hideBar(); if (web == null) return;
         String u = web.getUrl() == null ? "" : web.getUrl(); boolean m = d.has("marks", u);
-        Ui.Nav l = hbox(); l.miss = null; l.setPadding(px(20), px(16), px(34), px(16)); l.setBackground(round(c("sheet"), c("line"), 1, 46));
-        TextView t = text(Data.host(u), 24, 2, c("ink")); t.setWidth(px(270));
+        Ui.Nav l = hbox(); l.miss = null; l.setPadding(px(SIDE - 24), 0, px(SIDE - 24), 0); l.setBackgroundColor(chrome());
+        TextView t = text("", 21, 1, c("mute"));
         Object[][] b = {{"home", "На главную", (Runnable) this::goHome}, {"back", "Назад", (Runnable) () -> { if (web.canGoBack()) web.goBack(); }}, {"fwd", "Вперёд", (Runnable) () -> { if (web.canGoForward()) web.goForward(); }}, {"reload", "Обновить", (Runnable) () -> web.reload()},
                 {"star", m ? "Убрать из закладок" : "В закладки", (Runnable) () -> { if (m) d.remove("marks", u); else d.add("marks", web.getTitle(), u, 200); toast(m ? "Убрано из закладок" : "Добавлено в закладки"); }}, {"zoom", "Размер текста", (Runnable) () -> zoom(true)},
-                {"search", "Поиск", (Runnable) this::searchSheet}, {"mic", "Голосом", (Runnable) this::voice}, {"shield", "VPN", (Runnable) this::vpnSheet}, {"gear", "Настройки", (Runnable) this::settings}};
+                {"mic", "Голосом", (Runnable) this::voice}, {"shield", "VPN", (Runnable) this::vpnSheet}, {"gear", "Настройки", (Runnable) this::settings}};
         for (Object[] x : b) {
             View v = ccBtn((String) x[0], null, () -> { hideBar(); ((Runnable) x[2]).run(); });
             if (m && "star".equals(x[0])) { v.setActivated(true); repaint(v); }
-            View.OnFocusChangeListener o = v.getOnFocusChangeListener(); v.setOnFocusChangeListener((y, f) -> { o.onFocusChange(y, f); if (f) t.setText((String) x[1]); });
+            View.OnFocusChangeListener o = v.getOnFocusChangeListener(); v.setOnFocusChangeListener((y, f) -> { o.onFocusChange(y, f); t.setText(f ? (String) x[1] : ""); });
             l.addView(v, lp(60, 60, l.getChildCount() == 0 ? 0 : 16, 0, 0, 0));
+            if ("reload".equals(x[0])) { LinearLayout.LayoutParams p = fill(60); p.setMargins(px(18), 0, px(2), 0); l.addView(omnibox(u.startsWith("https") ? "lock" : "globe", u.replaceFirst("^https?://(www\\.)?", "").replaceFirst("/$", ""), t, null, () -> { hideBar(); searchSheet(); }), p); }
         }
-        l.addView(t, lp(-2, -2, 28, 0, 0, 0));
-        bar = l; webBox.addView(l, fp(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0, 0, 60));
-        l.setAlpha(0); l.setTranslationY(px(10)); l.animate().alpha(1).translationY(0).setDuration(160).setInterpolator(dec).start(); l.getChildAt(0).requestFocus();
+        bar = l; webBox.addView(l, fp(-1, 92, Gravity.TOP, 0, 0, 0, 0));
+        l.setAlpha(0); l.setTranslationY(px(-20)); l.animate().alpha(1).translationY(0).setDuration(160).setInterpolator(dec).start(); l.getChildAt(0).requestFocus();
     }
     void hideBar() { if (bar != null) { webBox.removeView(bar); bar = null; if (web != null) web.requestFocus(); } }
     void zoom(boolean say) { int z = d.num("zoom", 100); z = z >= 175 ? 75 : z + 25; d.num("zoom", z, true); if (web != null) web.getSettings().setTextZoom(z); if (say) toast("Размер текста " + z + "%"); }

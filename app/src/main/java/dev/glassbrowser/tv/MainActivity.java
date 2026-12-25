@@ -179,7 +179,7 @@ public class MainActivity extends Activity {
 
     void fillBody() {
         body.removeAllViews();
-        ScrollView sc = new ScrollView(this); sc.setVerticalScrollBarEnabled(false); sc.setClipToPadding(false); sc.setPadding(px(30), px(30), px(48), px(40)); sc.setFocusable(false);
+        ScrollView sc = new ScrollView(this); sc.setVerticalScrollBarEnabled(false); sc.setClipToPadding(false); sc.setClipChildren(false); sc.setPadding(px(30), px(30), px(48), px(40)); sc.setFocusable(false);
         LinearLayout l = box(true); sc.addView(l); body.addView(sc);
         if ("home".equals(tab)) {
             l.addView(text("Быстрый доступ", 26, Color.WHITE, true), lp(-2, -2, 0, 0, 0, 20));

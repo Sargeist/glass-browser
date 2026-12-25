@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' }
+// Signing keys stay outside the repository: -PksFile=<path to keystore.properties>
+def ks = new Properties()
+def ksFile = project.hasProperty('ksFile') ? new File(project.property('ksFile')) : null
+if (ksFile?.exists()) ksFile.withReader('UTF-8') { ks.load(it) }
+android {
+    namespace 'dev.glassbrowser.tv'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.glassbrowser.tv'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1'
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs { release { if (ks['storeFile']) {
+        storeFile file(ks['storeFile']); storePassword ks['storePassword']; keyAlias ks['keyAlias']; keyPassword ks['keyPassword'] } } }
+    buildTypes { release { minifyEnabled true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'); signingConfig ks['storeFile'] ? signingConfigs.release : signingConfigs.debug } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies { implementation 'androidx.webkit:webkit:1.12.1' }

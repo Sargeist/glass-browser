@@ -383,7 +383,8 @@ public class MainActivity extends Base {
     EditText field() {
         EditText e = new EditText(this);
         e.setHint("Например: rutube.ru или прогноз погоды"); e.setTextSize(0, 27 * k); e.setTypeface(tf[1]); e.setSingleLine(); e.setPadding(px(32), 0, px(32), 0);
-        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI); e.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI); e.setShowSoftInputOnFocus(false);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS); e.setImeHintLocales(new android.os.LocaleList(new Locale("ru", "RU"), Locale.US));   // a URI field gives a Latin-only keyboard
+        e.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI); e.setShowSoftInputOnFocus(false);
         View.OnFocusChangeListener f = (v, on) -> { e.setBackground(on ? round(c("fbg"), 0, 0, 38) : glass(38)); e.setTextColor(on ? c("ffg") : c("ink")); e.setHintTextColor(on ? c("ffg2") : c("mute")); };
         f.onFocusChange(e, false); e.setOnFocusChangeListener(f);
         e.setOnClickListener(v -> keyboard(e, true));

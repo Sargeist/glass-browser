@@ -11,6 +11,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
+import android.net.VpnService;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -53,7 +54,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    static final int DIM = 0xFF9FB0C8, BLUE = 0xFF5AB4FF, VOICE = 7;
+    static final int DIM = 0xFF9FB0C8, BLUE = 0xFF5AB4FF, VOICE = 7, ALLOW = 8;
     final Handler h = new Handler(Looper.getMainLooper());
     float k;
     Data d; Vpn vpn; Updater upd;
@@ -86,7 +87,9 @@ public class MainActivity extends Activity {
         vpn.changed = this::showVpn;
         upd.cb = (s, v, p) -> onUpdate(s, v, p);
         String u = getIntent().getDataString();
-        vpn.apply(() -> { if (u != null) open(u); });
+        Tunnel.changed = this::onTunnel;
+        if (d.on("vpn", true) && !vpn.other()) vpnOn(); else vpn.check();
+        if (u != null) open(u);
         h.postDelayed(() -> upd.check(true), 6000);
         h.post(tick);
     }
@@ -102,9 +105,9 @@ public class MainActivity extends Activity {
     } };
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (i.getDataString() != null) open(i.getDataString()); }
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); vpn.check(); }
+    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); if (!"wait".equals(Tunnel.state)) vpn.check(); }
     @Override protected void onPause() { super.onPause(); if (cur != null) cur.stop(); if (web != null) web.onPause(); }
-    @Override protected void onDestroy() { h.removeCallbacksAndMessages(null); upd.cb = null; vpn.changed = null; if (web != null) web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { h.removeCallbacksAndMessages(null); upd.cb = null; vpn.changed = null; Tunnel.changed = null; if (isFinishing()) Tunnel.stop(this); if (web != null) web.destroy(); super.onDestroy(); }
 
     // ---------------------------------------------------------------- small helpers
     int px(float v) { return Math.round(v * k); }
@@ -256,20 +259,49 @@ public class MainActivity extends Activity {
         if ("avail".equals(s) && sheet.getVisibility() != View.VISIBLE) toast("Вышла версия " + v + ". Обновить можно в настройках браузера.");
     }
 
-    String vpnState() { return vpn.country.isEmpty() ? (vpn.failed ? "Нет связи" : "Проверяю…") : "RU".equals(vpn.country) ? "Россия" : new Locale("", vpn.country).getDisplayCountry(new Locale("ru")); }
+    /** Starts the built-in VPN; the first time Android asks the user to allow it. */
+    void vpnOn() {
+        d.set("vpn", true);
+        Intent i = VpnService.prepare(this);
+        if (i != null) { try { startActivityForResult(i, ALLOW); } catch (Exception e) { d.set("vpn", false); toast("Телевизор не дал включить VPN"); } return; }
+        vpn.country = ""; vpn.failed = false; Tunnel.start(this); showVpn();
+    }
+    void vpnOff() { d.set("vpn", false); Tunnel.stop(this); }
+
+    void onTunnel() {
+        String s = Tunnel.state;
+        if ("on".equals(s) || "off".equals(s)) { vpn.country = ""; vpn.failed = false; vpn.check(); if (later != null) { String u = later; later = null; if (webShown()) web.loadUrl(u); } }
+        showVpn();
+    }
+    String later;    // a page waiting for the VPN
+
+    String vpnState() {
+        if ("wait".equals(Tunnel.state)) return "Подключаю VPN…";
+        if ("err".equals(Tunnel.state)) return "VPN не отвечает";
+        return vpn.country.isEmpty() ? (vpn.failed ? "Нет связи" : "Проверяю…") : "RU".equals(vpn.country) ? "Россия" : new Locale("", vpn.country).getDisplayCountry(new Locale("ru"));
+    }
     void showVpn() {
-        boolean ru = "RU".equals(vpn.country);
+        boolean ru = "RU".equals(vpn.country) && !"wait".equals(Tunnel.state) && !"err".equals(Tunnel.state);
         chip.setText(ru ? "● Россия" : "○ " + vpnState()); chip.setTextColor(ru ? 0xFF7BE3A0 : 0xFFFFC46B); chip.setBackground(focus(ru ? 0x3030C070 : 0x30FF9A30, 30));
     }
     void vpnSheet() {
         LinearLayout l = openSheet("VPN");
-        TextView t = text(vpnState() + (vpn.system() ? ". На телевизоре включён VPN." : ""), 24, "RU".equals(vpn.country) ? 0xFF7BE3A0 : 0xFFFFC46B, false); t.setSingleLine(false); l.addView(t, lp(-1, -2, 6, 0, 0, 24));
-        Intent n = getPackageManager().getLeanbackLaunchIntentForPackage(Vpn.NORKA); if (n == null) n = getPackageManager().getLaunchIntentForPackage(Vpn.NORKA);
-        if (n != null) { Intent go = n; add(l, "Открыть Норку", "VPN на весь телевизор", () -> { closeSheet(); startActivity(go); }); }
-        add(l, "Проверить ещё раз", "", () -> { vpn.country = ""; vpn.failed = false; vpn.check(); showVpn(); closeSheet(); });
-        l.addView(text("Свой сервер, только для браузера", 22, DIM, false), lp(-1, -2, 6, 20, 0, 12));
-        EditText e = field("socks5://адрес:порт"); e.setText(vpn.server()); l.addView(e, lp(-1, 76, 0, 0, 0, 12));
-        e.setOnEditorActionListener((v, a, ev) -> { keyboard(v, false); if (vpn.setServer(v.getText().toString())) { toast("Сохранено"); closeSheet(); } else toast("Нужен адрес вида socks5://адрес:порт или http://адрес:порт"); return true; });
+        Servers.S n = Tunnel.now; boolean on = d.on("vpn", true) && !"off".equals(Tunnel.state);
+        TextView t = text(vpnState() + ("on".equals(Tunnel.state) && n != null ? ". Сервер: " + n.city : vpn.other() ? ". Включён VPN другого приложения." : ""), 24, "RU".equals(vpn.country) ? 0xFF7BE3A0 : 0xFFFFC46B, false); t.setSingleLine(false); l.addView(t, lp(-1, -2, 6, 0, 0, 24));
+        add(l, "VPN в браузере", on ? "Вкл." : "Выкл.", () -> { closeSheet(); if (on) vpnOff(); else vpnOn(); });
+        add(l, "Выбрать сервер", Tunnel.pick == null ? "Самый быстрый" : "Свой выбор", this::serverSheet);
+        Intent g = getPackageManager().getLeanbackLaunchIntentForPackage(Vpn.NORKA); if (g == null) g = getPackageManager().getLaunchIntentForPackage(Vpn.NORKA);
+        if (g != null) { Intent go = g; add(l, "Открыть Норку", "VPN на весь телевизор", () -> { closeSheet(); startActivity(go); }); }
+        TextView w = text("Бесплатные серверы из списка vpnobratno.info держат добровольцы проекта VPN Gate. Они могут вести журнал сайтов, которые ты открываешь. Для банков и важных входов VPN лучше выключить.", 20, DIM, false); w.setSingleLine(false); w.setLineSpacing(0, 1.25f); l.addView(w, lp(-1, -2, 6, 14, 0, 0));
+    }
+    void serverSheet() {
+        LinearLayout l = openSheet("Серверы");
+        add(l, "Самый быстрый", Tunnel.pick == null ? "Выбран" : "", () -> { Tunnel.pick = null; closeSheet(); vpnOn(); });
+        new Thread(() -> { List<Servers.S> a = new Servers(this).list(Tunnel.under(this), false); h.post(() -> {
+            if (l.getParent() == null || l.getParent() != sheet.getChildAt(0)) return;
+            if (a.isEmpty()) l.addView(text("Список сейчас недоступен", 22, DIM, false), lp(-1, -2, 6, 10, 0, 0));
+            for (Servers.S x : a) add(l, x.city, (Tunnel.now != null && x.name.equals(Tunnel.now.name) ? "Сейчас. " : "") + x.info, () -> { Tunnel.pick = x.name; closeSheet(); vpnOn(); });
+        }); }, "servers").start();
     }
 
     // ---------------------------------------------------------------- pages
@@ -285,13 +317,16 @@ public class MainActivity extends Activity {
         if (web == null) makeWeb();
         if (sheet.getVisibility() == View.VISIBLE) closeSheet();
         webBox.setVisibility(View.VISIBLE); home.setVisibility(View.GONE);
-        fresh = true; web.loadUrl(address(q)); web.requestFocus(); cur.wake();
+        fresh = true; later = null; web.requestFocus();
+        if ("wait".equals(Tunnel.state) || "err".equals(Tunnel.state)) { later = address(q); web.loadDataWithBaseURL(null, "<body style='background:#0A1424;color:#9FB0C8;font:26px sans-serif;display:flex;height:95vh;align-items:center;justify-content:center'>Подключаю VPN, страница откроется сама…", "text/html", "utf-8", null); }
+        else web.loadUrl(address(q)); cur.wake();
     }
     boolean fresh;   // the first page after home: Back leads home, not to the page before it
 
     void goHome() {
         if (full != null) exitFull();
         hideBar(); snap();
+        later = null;
         if (web != null) { web.stopLoading(); web.loadUrl("about:blank"); fresh = true; }
         webBox.setVisibility(View.GONE); home.setVisibility(View.VISIBLE);
         showTab(tab, false); body.requestFocus();
@@ -374,7 +409,7 @@ public class MainActivity extends Activity {
         try { startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"), VOICE); }
         catch (Exception e) { toast("Голосовой ввод на телевизоре недоступен"); }
     }
-    @Override protected void onActivityResult(int q, int r, Intent i) { if (q == VOICE && r == RESULT_OK && i != null) { List<String> l = i.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS); if (l != null && !l.isEmpty()) open(l.get(0)); } }
+    @Override protected void onActivityResult(int q, int r, Intent i) { if (q == ALLOW) { if (r == RESULT_OK) vpnOn(); else { d.set("vpn", false); vpn.check(); toast("VPN выключен. Включить его можно кнопкой со страной вверху."); } return; } if (q == VOICE && r == RESULT_OK && i != null) { List<String> l = i.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS); if (l != null && !l.isEmpty()) open(l.get(0)); } }
 
     // ---------------------------------------------------------------- remote
     @Override public boolean dispatchKeyEvent(KeyEvent e) {

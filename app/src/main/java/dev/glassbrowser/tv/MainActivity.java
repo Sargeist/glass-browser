@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.net.VpnService;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -130,7 +131,7 @@ public class MainActivity extends Base {
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (i.getDataString() != null) open(i.getDataString()); }
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); if (!"wait".equals(Tunnel.state)) vpn.check(); h.postDelayed(look, 6000); }
-    @Override protected void onPause() { super.onPause(); h.removeCallbacks(look); if (cur != null) cur.stop(); if (web != null) web.onPause(); }
+    @Override protected void onPause() { super.onPause(); deaf(); h.removeCallbacks(look); if (cur != null) cur.stop(); if (web != null) web.onPause(); }
     @Override protected void onDestroy() { h.removeCallbacksAndMessages(null); io.shutdown(); upd.cb = null; vpn.changed = null; Tunnel.changed = null; if (isFinishing()) Tunnel.stop(this); if (web != null) web.destroy(); super.onDestroy(); }
 
     void toast(String t) {
@@ -344,7 +345,7 @@ public class MainActivity extends Base {
     void closeSheet() {
         if (sheet.getVisibility() != View.VISIBLE) return;
         keyboard(sheet, false); getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        busy = true; panel = ""; sheet.setVisibility(View.GONE); sheet.removeAllViews(); busy = false;
+        deaf(); busy = true; panel = ""; sheet.setVisibility(View.GONE); sheet.removeAllViews(); busy = false;
         home.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS); webBox.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         if (webShown()) web.requestFocus();
         else if (before == null || !before.isAttachedToWindow() || !before.requestFocus()) { View v = byId(page, lastId); (v != null ? v : tabView()).requestFocus(); }
@@ -406,7 +407,7 @@ public class MainActivity extends Base {
 
     void onTunnel() {
         String s = Tunnel.state;
-        if ("on".equals(s) || "off".equals(s)) { vpn.country = ""; vpn.failed = false; vpn.check(); if (later != null) { String u = later; later = null; if (webShown()) web.loadUrl(u); } }
+        if ("on".equals(s) || "off".equals(s)) { vpn.country = ""; vpn.failed = false; vpn.check(); if (later != null) { String u = later; later = null; if (webShown()) { veil(Data.host(u)); web.loadUrl(u); } } }
         showVpn();
     }
     String back;     // the tile a page was opened from
@@ -463,8 +464,37 @@ public class MainActivity extends Base {
         if (sheet.getVisibility() == View.VISIBLE) closeSheet();
         webBox.setVisibility(View.VISIBLE); home.setVisibility(View.GONE);
         fresh = true; later = null; web.requestFocus();
-        if ("wait".equals(Tunnel.state) || "err".equals(Tunnel.state)) { later = address(q); web.loadDataWithBaseURL(null, "<body style='background:#2a070c;color:#F3E6BD;font:26px sans-serif;display:flex;height:95vh;align-items:center;justify-content:center'>Подключаю VPN, страница откроется сама…", "text/html", "utf-8", null); }
-        else web.loadUrl(address(q)); cur.wake();
+        if ("wait".equals(Tunnel.state) || "err".equals(Tunnel.state)) { later = address(q); veil("Подключаю VPN, страница откроется сама"); }
+        else { veil(Data.host(address(q))); web.loadUrl(address(q)); } cur.wake();
+    }
+    // A dark curtain with a progress line, so that a page still being built never shows as a blank white screen.
+    FrameLayout veil; TextView veilText; View veilBar; long veilAt; String at = "";
+    void makeVeil() {
+        veil = new FrameLayout(this); veil.setBackgroundColor(c("stagebg")); veil.setVisibility(View.GONE);
+        veilText = text("", 32, 2, c("ink")); veilText.setGravity(Gravity.CENTER); veil.addView(veilText, fp(-1, -2, Gravity.CENTER, 60, 0, 60, 40));
+        View tr = new View(this); tr.setBackground(round(c("line"), 0, 0, 3)); veil.addView(tr, fp(480, 6, Gravity.CENTER, 0, 50, 0, 0));
+        veilBar = new View(this); veilBar.setBackground(round(c("ink"), 0, 0, 3)); veilBar.setPivotX(0); veil.addView(veilBar, fp(480, 6, Gravity.CENTER, 0, 50, 0, 0));
+        webBox.addView(veil, new FrameLayout.LayoutParams(-1, -1));
+    }
+    void veil(String t) {
+        veilText.setText(t); veilAt = android.os.SystemClock.uptimeMillis(); h.removeCallbacks(peek);
+        veil.animate().cancel(); veilBar.animate().cancel(); veil.setAlpha(1); veil.setVisibility(View.VISIBLE); veilBar.setScaleX(.05f);
+    }
+    void unveil() {
+        h.removeCallbacks(peek); if (veil == null || veil.getVisibility() != View.VISIBLE) return;
+        veil.animate().alpha(0).setDuration(180).withEndAction(() -> veil.setVisibility(View.GONE)).start();
+    }
+    final Runnable peek = this::peek;
+    /** Lifts the curtain once the page has words or a picture on screen, or after 12 seconds. */
+    void peek() {
+        if (web == null || veil.getVisibility() != View.VISIBLE) return;
+        if (android.os.SystemClock.uptimeMillis() - veilAt > 12000) { unveil(); return; }
+        WebView w = web;
+        w.evaluateJavascript("(function(){var b=document.body;if(!b)return 0;if(b.innerText.trim().length>30)return 1;var m=document.querySelectorAll('img,video,canvas,iframe'),i,r;for(i=0;i<m.length&&i<60;i++){r=m[i].getBoundingClientRect();if(r.width>80&&r.height>40&&(m[i].tagName!='IMG'||m[i].complete))return 1}return 0})()", x -> {
+            if (w != web || veil.getVisibility() != View.VISIBLE) return;
+            if ("1".equals(x)) w.postVisualStateCallback(0, new WebView.VisualStateCallback() { @Override public void onComplete(long id) { h.postDelayed(MainActivity.this::unveil, 60); } });
+            h.removeCallbacks(peek); h.postDelayed(peek, "1".equals(x) ? 1500 : 200);
+        });
     }
     boolean fresh;   // the first page after home: Back leads home, not to the page before it
 
@@ -472,7 +502,7 @@ public class MainActivity extends Base {
         if (full != null) exitFull();
         hideBar(); snap();
         later = null;
-        if (web != null) { web.stopLoading(); web.loadUrl("about:blank"); fresh = true; }
+        if (web != null) { web.stopLoading(); web.loadUrl("about:blank"); fresh = true; at = ""; h.removeCallbacks(peek); veil.setVisibility(View.GONE); }
         webBox.setVisibility(View.GONE); home.setVisibility(View.VISIBLE);
         render(back == null ? "" : back);
     }
@@ -498,7 +528,11 @@ public class MainActivity extends Base {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { String c = r.getUrl().getScheme(); return !"http".equals(c) && !"https".equals(c); }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return blockAds && !r.isForMainFrame() && Sites.ad(r.getUrl().getHost()) ? new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0])) : null; }
+            @Override public void onPageStarted(WebView v, String u, Bitmap b) { if (!u.startsWith("http") || !webShown()) return; String n = Data.host(u); if (!n.equals(at) && full == null && veil.getVisibility() != View.VISIBLE) veil(n); at = n; }
+            @Override public void onPageCommitVisible(WebView v, String u) { if (u.startsWith("http")) { h.removeCallbacks(peek); h.post(peek); } }
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, android.webkit.WebResourceError e) { if (r.isForMainFrame()) h.postDelayed(MainActivity.this::unveil, 300); }
             @Override public void onPageFinished(WebView v, String u) {
+                if (u.startsWith("http") && veil.getVisibility() == View.VISIBLE) { h.removeCallbacks(peek); h.post(peek); }
                 if (!u.startsWith("http") || !webShown()) return;
                 if (fresh) { v.clearHistory(); fresh = false; }
                 if (!priv) { d.add("hist", v.getTitle(), u, 60); h.removeCallbacks(snap); h.postDelayed(snap, 3000); }
@@ -509,16 +543,18 @@ public class MainActivity extends Base {
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onProgressChanged(WebView v, int p) { if (veil.getVisibility() == View.VISIBLE) veilBar.animate().scaleX(Math.max(veilBar.getScaleX(), p / 100f)).setDuration(250).start(); }
             @Override public void onReceivedIcon(WebView v, Bitmap b) { String u = v.getUrl(); if (!priv && u != null && u.startsWith("http") && b.getWidth() >= 32) d.put(d.icon(u), b, true); }
             // Only what protected films need: never the camera or the microphone.
             @Override public void onPermissionRequest(PermissionRequest r) { for (String x : r.getResources()) if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(x)) { r.grant(new String[]{x}); return; } r.deny(); }
             @Override public void onShowCustomView(View v, CustomViewCallback cb) {
                 if (full != null) { cb.onCustomViewHidden(); return; }
-                full = v; fullCb = cb; v.setBackgroundColor(Color.BLACK); webBox.addView(v, 1, new FrameLayout.LayoutParams(-1, -1)); cur.target = v; hideBar(); getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                unveil(); full = v; fullCb = cb; v.setBackgroundColor(Color.BLACK); webBox.addView(v, 1, new FrameLayout.LayoutParams(-1, -1)); cur.target = v; hideBar(); getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
             @Override public void onHideCustomView() { if (full == null) return; webBox.removeView(full); full = null; fullCb = null; cur.target = web; web.requestFocus(); getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }
         });
         webBox.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        makeVeil(); at = "";
         cur = new Cursor(this, k); cur.target = web; webBox.addView(cur, new FrameLayout.LayoutParams(-1, -1));
     }
     void exitFull() { if (fullCb != null) fullCb.onCustomViewHidden(); }
@@ -560,11 +596,44 @@ public class MainActivity extends Base {
     void hideBar() { if (bar != null) { webBox.removeView(bar); bar = null; if (web != null) web.requestFocus(); } }
     void zoom(boolean say) { int z = d.num("zoom", 100); z = z >= 175 ? 75 : z + 25; d.num("zoom", z, true); if (web != null) web.getSettings().setTextZoom(z); if (say) toast("Размер текста " + z + "%"); }
 
+    // Google's own voice window records silence on this TV (the system mutes it), so the browser listens itself.
+    SpeechRecognizer ear; TextView said; View micV; boolean retry;
     void voice() {
-        try { startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"), VOICE); }
-        catch (Exception e) { toast("Голосовой ввод на телевизоре недоступен"); }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) { requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, VOICE); return; }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { toast("Голосовой ввод на телевизоре недоступен"); return; }
+        if (sheet != null) closeSheet();
+        LinearLayout p = hbox(); p.setGravity(Gravity.CENTER_VERTICAL); p.setBackground(round(c("sheet"), c("line"), 1, 44)); p.setPadding(px(34), px(34), px(34), px(34));
+        ((Ui.Nav) p).miss = null;
+        View m = ccBtn("mic", null, this::listen); micV = m; p.addView(m, lp(76, 76, 0, 0, 30, 0));
+        said = text("", 32, 3, c("ink")); said.setSingleLine(false); said.setMaxLines(3); p.addView(said, fill(-2));
+        cover(p, fp(1500, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 64, 0, 0), false);
+        m.requestFocus(); retry = false; listen();
     }
-    @Override protected void onActivityResult(int q, int r, Intent i) { if (q == ALLOW) { if (r == RESULT_OK) vpnOn(); else { d.set("vpn", false); vpn.check(); toast("VPN выключен. Включить его можно в меню VPN слева вверху."); } return; } if (q == VOICE && r == RESULT_OK && i != null) { List<String> l = i.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS); if (l != null && !l.isEmpty()) open(l.get(0)); } }
+    boolean hearing() { return said != null && said.isAttachedToWindow(); }
+    void listen() {
+        deaf(); if (!hearing()) return;
+        said.setText("Говорите…");
+        ear = SpeechRecognizer.createSpeechRecognizer(this);
+        ear.setRecognitionListener(new android.speech.RecognitionListener() {
+            final SpeechRecognizer me = ear;
+            String best(Bundle b) { List<String> l = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); return l == null || l.isEmpty() ? "" : l.get(0).trim(); }
+            boolean live() { if (me != ear) return false; if (hearing()) return true; deaf(); return false; }
+            public void onReadyForSpeech(Bundle b) { } public void onBeginningOfSpeech() { } public void onBufferReceived(byte[] b) { } public void onEndOfSpeech() { } public void onEvent(int t, Bundle b) { }
+            public void onRmsChanged(float v) { if (live()) { float z = 1 + Math.max(0, Math.min(10, v)) * .025f; micV.animate().scaleX(z).scaleY(z).setDuration(90).start(); } }
+            public void onPartialResults(Bundle b) { if (live() && !best(b).isEmpty()) said.setText(best(b)); }
+            public void onResults(Bundle b) { if (!live()) return; String q = best(b); deaf(); if (q.isEmpty()) said.setText("Не расслышал. Нажмите OK и повторите."); else { closeSheet(); open(q); } }
+            public void onError(int e) {
+                if (!live()) return; android.util.Log.w("GlassVoice", "error " + e); deaf();
+                if (!retry && (e == SpeechRecognizer.ERROR_CLIENT || e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) { retry = true; h.postDelayed(MainActivity.this::listen, 500); return; }
+                boolean quiet = e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+                said.setText(quiet ? "Не расслышал. Нажмите OK и повторите." : e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ? "Нет связи с распознаванием речи. Нажмите OK, чтобы повторить." : "Не получилось распознать речь. Нажмите OK, чтобы повторить.");
+            }
+        });
+        ear.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1));
+    }
+    void deaf() { SpeechRecognizer e = ear; ear = null; if (e != null) e.destroy(); }
+    @Override public void onRequestPermissionsResult(int q, String[] p, int[] r) { if (q == VOICE && r.length > 0) { if (r[0] == 0) voice(); else toast("Без доступа к микрофону голосовой ввод не работает"); } }
+    @Override protected void onActivityResult(int q, int r, Intent i) { if (q == ALLOW) { if (r == RESULT_OK) vpnOn(); else { d.set("vpn", false); vpn.check(); toast("VPN выключен. Включить его можно в меню VPN слева вверху."); } return; } }
 
     // ---------------------------------------------------------------- remote
     @Override public boolean dispatchKeyEvent(KeyEvent e) {

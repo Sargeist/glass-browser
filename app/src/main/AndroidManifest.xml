@@ -10,6 +10,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <queries>
         <package android:name="app.norka.io" />
+        <package android:name="ru.start.androidmobile" />
         <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
     </queries>
@@ -30,6 +31,7 @@
                 <data android:scheme="http" /><data android:scheme="https" />
             </intent-filter>
         </activity>
+        <activity android:name=".StartVpn" android:exported="true" android:launchMode="singleTask" android:taskAffinity="" android:excludeFromRecents="true" android:screenOrientation="landscape" />
         <service android:name=".Tunnel" android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
         </service>

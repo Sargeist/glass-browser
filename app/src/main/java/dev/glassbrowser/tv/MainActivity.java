@@ -91,7 +91,8 @@ public class MainActivity extends Base {
         upd.cb = (s, v, p) -> onUpdate(s, v, p);
         String u = getIntent().getDataString();
         Tunnel.changed = this::onTunnel;
-        if (d.on("vpn", true) && !vpn.other()) vpnOn(); else vpn.check();
+        Tunnel.web = true;
+        if ("on".equals(Tunnel.state)) { Tunnel.shape(this); h.postDelayed(vpn::check, 1200); } else if (d.on("vpn", true) && !vpn.other()) vpnOn(); else vpn.check();
         if (u != null) open(u);
         h.post(tick);
     }
@@ -130,9 +131,11 @@ public class MainActivity extends Base {
     final Runnable look = () -> { if (System.currentTimeMillis() - checked > 600000) { checked = System.currentTimeMillis(); upd.check(true); } };
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (i.getDataString() != null) open(i.getDataString()); }
+    @Override protected void onStart() { super.onStart(); if (!Tunnel.web) { Tunnel.web = true; if (Tunnel.film) Tunnel.shape(this); } }
+    @Override protected void onStop() { super.onStop(); if (Tunnel.film && Tunnel.web && !isFinishing()) { Tunnel.web = false; Tunnel.shape(this); } }   // START is likely in front: its video must not go through the slow server
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); if (!"wait".equals(Tunnel.state)) vpn.check(); h.postDelayed(look, 6000); }
     @Override protected void onPause() { super.onPause(); deaf(); h.removeCallbacks(look); if (cur != null) cur.stop(); if (web != null) web.onPause(); }
-    @Override protected void onDestroy() { h.removeCallbacksAndMessages(null); io.shutdown(); upd.cb = null; vpn.changed = null; Tunnel.changed = null; if (isFinishing()) Tunnel.stop(this); if (web != null) web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { h.removeCallbacksAndMessages(null); io.shutdown(); upd.cb = null; vpn.changed = null; Tunnel.changed = null; if (isFinishing()) { Tunnel.web = false; if (Tunnel.film) Tunnel.shape(this); else Tunnel.stop(this); } if (web != null) web.destroy(); super.onDestroy(); }
 
     void toast(String t) {
         toastV.setText(t); toastV.animate().cancel(); toastV.setTranslationY(px(8));
@@ -289,6 +292,7 @@ public class MainActivity extends Base {
                 head(l, vpnTitle());
                 line(l, "VPN в браузере", on ? "Включён" : "Выключен", "x-vpn", () -> { if (on) vpnOff(); else vpnOn(); again.run(); });
                 line(l, "Сервер", Tunnel.pick == null ? "Самый быстрый" : "Выбран вручную", "x-srv", this::serverSheet);
+                boolean st = d.on("start", true); line(l, "VPN для приложения START", st ? "Включён" : "Выключен", "x-start", () -> { d.set("start", !st); if (st) { Tunnel.film = false; Tunnel.shape(this); } again.run(); });
                 Intent g = norka(); if (g != null) line(l, "Норка", "VPN на весь телевизор", "x-nor", () -> startActivity(g));
                 l.addView(para(NOTE, 22, c("mute")), lp(-1, -2, 28, 24, 28, 0));
                 break;
@@ -403,7 +407,7 @@ public class MainActivity extends Base {
         if (i != null) { try { startActivityForResult(i, ALLOW); } catch (Exception e) { d.set("vpn", false); toast("Телевизор не дал включить VPN"); } return; }
         vpn.country = ""; vpn.failed = false; Tunnel.start(this); showVpn();
     }
-    void vpnOff() { d.set("vpn", false); Tunnel.stop(this); }
+    void vpnOff() { d.set("vpn", false); Tunnel.film = false; Tunnel.stop(this); }
 
     void onTunnel() {
         String s = Tunnel.state;

@@ -295,6 +295,7 @@ public class MainActivity extends Base {
                 head(l, "Страницы");
                 flip(l, "Блокировать рекламу", "ads", again);
                 flip(l, "Полные версии сайтов", "desktop", again);
+                line(l, "Поисковик", find()[0], "x-find", () -> { d.num("find", (d.num("find", 0) + 1) % FIND.length, true); again.run(); });
                 line(l, "Размер текста", d.num("zoom", 100) + "%", "x-zoom", () -> { zoom(false); again.run(); });
                 if (!webShown()) line(l, "Приватный режим", priv ? "Включён" : "Выключен", "x-priv", () -> { setPrivate(!priv); again.run(); });
                 break;
@@ -447,11 +448,13 @@ public class MainActivity extends Base {
 
     // ---------------------------------------------------------------- pages
     boolean webShown() { return webBox.getVisibility() == View.VISIBLE; }
-    static String address(String q) {
+    static final String[][] FIND = {{"Google", "https://www.google.com/search?hl=ru&q="}, {"Bing", "https://www.bing.com/search?setlang=ru&q="}, {"Яндекс", "https://ya.ru/search/?text="}};
+    String[] find() { return FIND[Math.max(0, d.num("find", 0)) % FIND.length]; }
+    String address(String q) {
         q = q.trim();
         if (q.matches("(?i)https?://.*")) return q;
         if (!q.contains(" ") && q.matches("(?i)[\\p{L}\\d-]+(\\.[\\p{L}\\d-]+)*\\.[\\p{L}]{2,}(:\\d+)?([/?#].*)?")) return "https://" + q;
-        return "https://ya.ru/search/?text=" + Uri.encode(q);
+        return find()[1] + Uri.encode(q);
     }
 
     void open(String q) {

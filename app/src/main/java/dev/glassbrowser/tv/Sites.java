@@ -1,33 +1,33 @@
 package dev.glassbrowser.tv;
 
-/** The start page: Russian sites by category. {name, address, colour, categories} */
+/** The start page: Russian sites by category. {name, address, logo, tile colour, glow, categories} */
 final class Sites {
-    static final String[][] CATS = {{"all", "Все", "all"}, {"film", "Кино", "film"}, {"tv", "ТВ", "tv"}, {"news", "Новости", "news"}, {"sport", "Спорт", "ball"}, {"shop", "Сервисы", "bag"}};
+    static final String[][] CATS = {{"film", "Кино и сериалы"}, {"tv", "ТВ и прямой эфир"}, {"news", "Новости"}, {"sport", "Спорт"}, {"shop", "Сервисы"}};
     static final String[][] ALL = {
-            {"Кинопоиск", "https://hd.kinopoisk.ru/", "#FF5500", "film"},
-            {"RUTUBE", "https://rutube.ru/", "#1B2A6B", "film tv"},
-            {"VK Видео", "https://vkvideo.ru/", "#0A6CFF", "film tv sport"},
-            {"Смотрим", "https://smotrim.ru/", "#3A2BD6", "film tv news"},
-            {"Яндекс", "https://ya.ru/", "#D92B1C", "shop"},
-            {"Иви", "https://www.ivi.ru/", "#C4123F", "film"},
-            {"Okko", "https://okko.tv/", "#5A1FC4", "film sport"},
-            {"Wink", "https://wink.ru/", "#E0561A", "film tv"},
-            {"PREMIER", "https://premier.one/", "#23262E", "film"},
-            {"START", "https://start.ru/", "#B3202A", "film"},
-            {"KION", "https://kion.ru/", "#4A2A9C", "film tv"},
-            {"Первый канал", "https://www.1tv.ru/live", "#1C4FA0", "tv news"},
-            {"НТВ", "https://www.ntv.ru/air/", "#1E7A46", "tv news"},
-            {"Матч ТВ", "https://matchtv.ru/on-air", "#C2401A", "tv sport"},
-            {"Лента.ру", "https://lenta.ru/", "#2B2E36", "news"},
-            {"РБК", "https://www.rbc.ru/", "#147A5C", "news"},
-            {"Дзен", "https://dzen.ru/", "#26262B", "news"},
-            {"Чемпионат", "https://www.championat.com/", "#17406E", "sport"},
-            {"Sports.ru", "https://www.sports.ru/", "#1F5FA8", "sport news"},
-            {"Госуслуги", "https://www.gosuslugi.ru/", "#1B59B5", "shop"},
-            {"Ozon", "https://www.ozon.ru/", "#0B55E0", "shop"},
-            {"Wildberries", "https://www.wildberries.ru/", "#8A1E9C", "shop"},
-            {"Авито", "https://www.avito.ru/", "#1E8A54", "shop"},
-            {"Википедия", "https://ru.wikipedia.org/", "#3A3F4B", "shop news"},
+            {"Кинопоиск", "https://hd.kinopoisk.ru/", "kinopoisk", "#000000", "#FF6A00", "film"},
+            {"RUTUBE", "https://rutube.ru/", "rutube", "#FFFFFF", "#ED143B", "film tv"},
+            {"VK Видео", "https://vkvideo.ru/", "vk", "#FFFFFF", "#FF2B42", "film tv sport"},
+            {"Смотрим", "https://smotrim.ru/", "smotrim", "#1A0B2A", "#8A3BE0", "film tv news"},
+            {"Иви", "https://www.ivi.ru/", "ivi", "#FFFFFF", "#F41A56", "film"},
+            {"Okko", "https://okko.tv/", "okko", "#0E0618", "#6A2BFF", "film sport"},
+            {"Wink", "https://wink.ru/", "wink", "#FFFFFF", "#FF5015", "film tv"},
+            {"PREMIER", "https://premier.one/", "premier", "#141414", "#FFDD2D", "film"},
+            {"START", "https://start.ru/", "start", "#FFFFFF", "#FF0019", "film"},
+            {"KION", "https://kion.ru/", "kion", "#1C0820", "#D0105A", "film tv"},
+            {"Первый канал", "https://www.1tv.ru/live", "ort", "#FFFFFF", "#0A5AA8", "tv news"},
+            {"НТВ", "https://www.ntv.ru/air/", "ntv", "#FFFFFF", "#01C43A", "tv news"},
+            {"Матч ТВ", "https://matchtv.ru/on-air", "match", "#000000", "#D9A441", "tv sport"},
+            {"Лента.ру", "https://lenta.ru/", "lenta", "#000000", "#C9C9D2", "news"},
+            {"РБК", "https://www.rbc.ru/", "rbc", "#FFFFFF", "#2A8088", "news"},
+            {"Дзен", "https://dzen.ru/", "dzen", "#FFFFFF", "#C9C9D2", "news"},
+            {"Чемпионат", "https://www.championat.com/", "champ", "#FFFFFF", "#FF4B12", "sport"},
+            {"Sports.ru", "https://www.sports.ru/", "sports", "#161616", "#2BF0A8", "sport news"},
+            {"Яндекс", "https://ya.ru/", "ya", "#FC401D", "#FC401D", "shop"},
+            {"Госуслуги", "https://www.gosuslugi.ru/", "gos", "#FFFFFF", "#0D4CD3", "shop"},
+            {"Ozon", "https://www.ozon.ru/", "ozon", "#FFFFFF", "#025BFF", "shop"},
+            {"Wildberries", "https://www.wildberries.ru/", "wb", "#FFFFFF", "#C800FF", "shop"},
+            {"Авито", "https://www.avito.ru/", "avito", "#FFFFFF", "#04E061", "shop"},
+            {"Википедия", "https://ru.wikipedia.org/", "wiki", "#FFFFFF", "#C9C9D2", "shop news"},
     };
 
     /** Ad and tracker hosts that only slow pages down on a TV. */

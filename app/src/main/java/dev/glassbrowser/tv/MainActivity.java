@@ -1,23 +1,16 @@
 package dev.glassbrowser.tv;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.net.VpnService;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.speech.RecognizerIntent;
 import android.text.InputType;
-import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -34,231 +27,382 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.webkit.ProfileStore;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.text.SimpleDateFormat;
+import java.util.Calendar;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public class MainActivity extends Activity {
-    static final int DIM = 0xFF9FB0C8, BLUE = 0xFF5AB4FF, VOICE = 7, ALLOW = 8;
-    final Handler h = new Handler(Looper.getMainLooper());
-    float k;
+public class MainActivity extends Base {
+    static final int VOICE = 7, ALLOW = 8;
+    static final String[][] TABS = {{"home", "Главная"}, {"marks", "Закладки"}, {"hist", "История"}, {"set", "Настройки"}};
+    static final String[][] SETS = {{"vpn", "VPN"}, {"page", "Страницы"}, {"look", "Оформление"}, {"upd", "Обновление"}};
     Data d; Vpn vpn; Updater upd;
-    Typeface reg, semi;
-    FrameLayout root, home, webBox, sheet, body;
-    LinearLayout tabs, side;
-    EditText search;
-    TextView clock, date, chip;
+    FrameLayout root, home, host, webBox, sheet;
+    ImageView wallIv;
+    View topFade, vpnPill, privBtn;
+    TextView clock, date, vpnText, toastV;
+    GradientDrawable dot;
+    Ui.Nav top, tabs, setCol;
+    Ui.Slide page;
     WebView web;
     Cursor cur;
-    View bar, full;
+    View bar, full, before;
     WebChromeClient.CustomViewCallback fullCb;
-    String tab = "home", cat = "all";
-    boolean priv, okLong, okDown;
+    String tab = "home", set = "vpn", panel = "";
+    final Map<String, String> mem = new HashMap<>();
+    boolean priv, okLong, okDown, busy;
+    long checked;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        k = getResources().getDisplayMetrics().widthPixels / 1920f;
         d = new Data(this); vpn = new Vpn(this); upd = new Updater(this);
-        reg = Typeface.createFromAsset(getAssets(), font("400", "500")); semi = Typeface.createFromAsset(getAssets(), font("600", "700"));
+        initLook(d.num("wall", 6));
         root = new FrameLayout(this);
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF0F2A48, 0xFF0A1424, 0xFF1C1430});
-        root.setBackground(bg);
-        home = new FrameLayout(this);
+        home = frame(); wallIv = new ImageView(this); wallIv.setScaleType(ImageView.ScaleType.MATRIX);
+        host = frame(); topFade = new View(this); topFade.setAlpha(0); top = hbox();
+        home.addView(wallIv, fp(-1, -1, 0, 0, 0, 0, 0)); home.addView(host, fp(-1, -1, 0, 0, 0, 0, 0));
+        home.addView(topFade, fp(-1, 168, 0, 0, 0, 0, 0)); home.addView(top, fp(1920 - 2 * SIDE, 72, 0, SIDE, 40, 0, 0));
         webBox = new FrameLayout(this); webBox.setBackgroundColor(Color.BLACK); webBox.setVisibility(View.GONE);
-        sheet = new FrameLayout(this); sheet.setVisibility(View.GONE);
-        root.addView(home); root.addView(webBox); root.addView(sheet);
+        sheet = frame(); sheet.setVisibility(View.GONE);
+        toastV = text("", 22, 2, Color.WHITE); toastV.setGravity(Gravity.CENTER); toastV.setPadding(px(28), 0, px(28), 0); toastV.setAlpha(0);
+        root.addView(home); root.addView(webBox); root.addView(sheet); root.addView(toastV, fp(-2, 60, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0, 0, 28));
         setContentView(root);
-        buildHome();
+        top.miss = (f, dir) -> dir == View.FOCUS_DOWN ? entry() : f;
+        paint();
         vpn.changed = this::showVpn;
         upd.cb = (s, v, p) -> onUpdate(s, v, p);
         String u = getIntent().getDataString();
         Tunnel.changed = this::onTunnel;
         if (d.on("vpn", true) && !vpn.other()) vpnOn(); else vpn.check();
         if (u != null) open(u);
-        h.postDelayed(() -> upd.check(true), 6000);
         h.post(tick);
     }
 
-    private String font(String... w) {
-        try { String[] l = getAssets().list("fonts"); for (String x : w) for (String f : l) if (f.startsWith("inter") && f.contains(x)) return "fonts/" + f; return "fonts/" + l[0]; } catch (Exception e) { throw new RuntimeException(e); }
+    /** Everything that depends on the chosen wallpaper. */
+    void paint() {
+        initLook(d.num("wall", 6));
+        root.setBackgroundColor(c("stagebg"));
+        String[] f = th.optString("fade").split(",");
+        int fc = Color.rgb(Integer.parseInt(f[0].trim()), Integer.parseInt(f[1].trim()), Integer.parseInt(f[2].trim()));
+        topFade.setBackground(new Ui.Lin(180, new int[]{fc, Ui.alpha(fc, .97f), Ui.alpha(fc, 0)}, new float[]{0, .62f, 1}, 0));
+        toastV.setBackground(round(c("sheet"), c("line"), 1, 30)); toastV.setTextColor(c("ink"));
+        buildTop(); render(null); wall();
+    }
+
+    void wall() {
+        int idx = d.num("wall", 6), w = getResources().getDisplayMetrics().widthPixels, hh = getResources().getDisplayMetrics().heightPixels;
+        File f = new File(getCacheDir(), "wall_" + idx + "_" + w + "x" + hh + ".png");
+        new Thread(() -> {
+            Bitmap b = Data.get(f);
+            if (b == null) { b = Wall.finish(Wall.paint(idx, w, hh), 0, 0); d.put(f, b, true); }
+            Bitmap r = b;
+            h.post(() -> {
+                if (idx != d.num("wall", 6)) return;
+                boolean first = wallIv.getDrawable() == null;
+                wallIv.setImageBitmap(r);
+                if (first) { wallIv.setAlpha(0f); wallIv.animate().alpha(1).setDuration(500).start(); }
+            });
+        }, "wall").start();
     }
 
     final Runnable tick = new Runnable() { @Override public void run() {
         Date n = new Date(); Locale ru = new Locale("ru");
-        clock.setText(new SimpleDateFormat("HH:mm", ru).format(n)); date.setText(new SimpleDateFormat("EEEE, d MMMM", ru).format(n));
-        h.postDelayed(this, 10000);
+        String s = new SimpleDateFormat("EEEE, d MMMM", ru).format(n);
+        clock.setText(new SimpleDateFormat("H:mm", ru).format(n)); date.setText(Character.toUpperCase(s.charAt(0)) + s.substring(1));
+        h.removeCallbacks(this); h.postDelayed(this, 5000);
     } };
+    /** Looks for a new version a few seconds after the browser comes to the front, at most every 10 minutes. */
+    final Runnable look = () -> { if (System.currentTimeMillis() - checked > 600000) { checked = System.currentTimeMillis(); upd.check(true); } };
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (i.getDataString() != null) open(i.getDataString()); }
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); if (!"wait".equals(Tunnel.state)) vpn.check(); }
-    @Override protected void onPause() { super.onPause(); if (cur != null) cur.stop(); if (web != null) web.onPause(); }
-    @Override protected void onDestroy() { h.removeCallbacksAndMessages(null); upd.cb = null; vpn.changed = null; Tunnel.changed = null; if (isFinishing()) Tunnel.stop(this); if (web != null) web.destroy(); super.onDestroy(); }
+    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); if (!"wait".equals(Tunnel.state)) vpn.check(); h.postDelayed(look, 6000); }
+    @Override protected void onPause() { super.onPause(); h.removeCallbacks(look); if (cur != null) cur.stop(); if (web != null) web.onPause(); }
+    @Override protected void onDestroy() { h.removeCallbacksAndMessages(null); io.shutdown(); upd.cb = null; vpn.changed = null; Tunnel.changed = null; if (isFinishing()) Tunnel.stop(this); if (web != null) web.destroy(); super.onDestroy(); }
 
-    // ---------------------------------------------------------------- small helpers
-    int px(float v) { return Math.round(v * k); }
-    GradientDrawable shape(int col, float r, int line, float lw) { GradientDrawable g = new GradientDrawable(); g.setColor(col); g.setCornerRadius(px(r)); if (lw > 0) g.setStroke(px(lw), line); return g; }
-    Drawable focus(int col, float r) {
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused}, shape(mix(col), r, BLUE, 4));
-        s.addState(new int[]{}, shape(col, r, 0x22FFFFFF, 1.5f));
-        return s;
+    void toast(String t) {
+        toastV.setText(t); toastV.animate().cancel(); toastV.setTranslationY(px(8));
+        toastV.animate().alpha(1).translationY(0).setStartDelay(0).setDuration(160).withEndAction(() -> toastV.animate().alpha(0).setStartDelay(3200).setDuration(200).start()).start();
     }
-    static int mix(int c) { int a = Math.max(Color.alpha(c), 0x50); return Color.argb(Math.min(255, a + 30), Math.min(255, Color.red(c) + 26), Math.min(255, Color.green(c) + 32), Math.min(255, Color.blue(c) + 44)); }
-    TextView text(String t, float s, int col, boolean bold) { TextView v = new TextView(this); v.setText(t); v.setTextSize(0, s * k); v.setTextColor(col); v.setTypeface(bold ? semi : reg); v.setIncludeFontPadding(false); v.setSingleLine(); v.setEllipsize(TextUtils.TruncateAt.END); return v; }
-    ImageView icon(String n, float s) { ImageView v = new ImageView(this); v.setImageResource(getResources().getIdentifier("ic_" + n, "drawable", getPackageName())); v.setLayoutParams(new LinearLayout.LayoutParams(px(s), px(s))); return v; }
-    LinearLayout box(boolean vertical) { LinearLayout l = new LinearLayout(this); l.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL); l.setClipChildren(false); l.setClipToPadding(false); return l; }
-    LinearLayout.LayoutParams lp(float w, float hh, float l, float t, float r, float b) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w < 0 ? (int) w : px(w), hh < 0 ? (int) hh : px(hh)); p.setMargins(px(l), px(t), px(r), px(b)); return p; }
-    FrameLayout.LayoutParams fp(float w, float hh, int g, float l, float t, float r, float b) { FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(w < 0 ? (int) w : px(w), hh < 0 ? (int) hh : px(hh), g); p.setMargins(px(l), px(t), px(r), px(b)); return p; }
-    <T extends View> T act(T v, float zoom, Runnable r) {
-        v.setFocusable(true); v.setOnClickListener(x -> r.run());
-        if (zoom > 1) v.setOnFocusChangeListener((x, f) -> { x.animate().scaleX(f ? zoom : 1).scaleY(f ? zoom : 1).setDuration(130).start(); x.setTranslationZ(f ? 10 : 0); });
+
+    // ---------------------------------------------------------------- top bar
+    void buildTop() {
+        top.removeAllViews();
+        LinearLayout l = hbox(), pill = hbox(), rt = hbox();
+        pill.setPadding(px(24), 0, px(24), 0);
+        View dv = new View(this); dot = round(AMBER, 0, 0, 6); dv.setBackground(dot); pill.addView(dv, lp(12, 12));
+        vpnText = text("VPN", 22, 2, c("ink")); vpnText.setMaxWidth(px(230)); pill.addView(vpnText, lp(-2, -2, 12, 0, 0, 0));
+        TextView vt = vpnText;
+        vpnPill = act(pill, null, 1.04f, null, on -> { pill.setBackground(on ? round(c("fbg"), 0, 0, 30) : glass(30)); vt.setTextColor(on ? c("ffg") : c("ink")); }, this::vpnSheet);
+        l.addView(vpnPill, lp(-2, 60, 0, 0, 22, 0));
+        date = text("", 24, 1, c("mute")); l.addView(date, lp(-2, -2));
+        top.addView(l, fill(72));
+
+        tabs = hbox(); tabs.setPadding(px(6), px(6), px(6), px(6)); tabs.setBackground(glass(36));
+        for (String[] x : TABS) {
+            TextView v = text(x[1], 25, 1, c("mute")); v.setGravity(Gravity.CENTER); v.setPadding(px(30), 0, px(30), 0); v.setActivated(x[0].equals(tab));
+            act(v, null, 1.04f, null, on -> {
+                v.setBackground(on ? round(c("fbg"), 0, 0, 30) : v.isActivated() ? round(c("tabcur"), 0, 0, 30) : null);
+                v.setTextColor(on ? c("ffg") : v.isActivated() ? c("ink") : c("mute")); v.setTypeface(tf[v.isActivated() ? 2 : 1]);
+                if (on && !busy && !tab.equals(x[0])) { mark(x[0]); h.removeCallbacks(flush); h.postDelayed(flush, 60); }
+            }, () -> { View e = entry(); if (e != null) e.requestFocus(); });
+            tabs.addView(v, lp(-2, 60, tabs.getChildCount() == 0 ? 0 : 4, 0, 0, 0));
+        }
+        top.addView(tabs, lp(-2, 72));
+
+        rt.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        rt.addView(ccBtn("search", null, this::searchSheet), lp(60, 60, 22, 0, 0, 0));
+        rt.addView(ccBtn("mic", null, this::voice), lp(60, 60, 22, 0, 0, 0));
+        privBtn = ccBtn("priv", null, () -> setPrivate(!priv)); privBtn.setActivated(priv); repaint(privBtn);
+        rt.addView(privBtn, lp(60, 60, 22, 0, 0, 0));
+        clock = text("", 30, 2, c("ink")); clock.setLetterSpacing(-0.02f); rt.addView(clock, lp(-2, -2, 22, 0, 0, 0));
+        top.addView(rt, fill(72));
+        tick.run(); showVpn();
+    }
+    void mark(String t) {
+        tab = t;
+        for (int i = 0; i < TABS.length; i++) { View v = tabs.getChildAt(i); boolean on = TABS[i][0].equals(t); if (v.isActivated() != on) { v.setActivated(on); repaint(v); } }
+    }
+    View tabView() { for (int i = 0; i < TABS.length; i++) if (TABS[i][0].equals(tab)) return tabs.getChildAt(i); return tabs.getChildAt(0); }
+    final Runnable flush = () -> render(null);
+
+    // ---------------------------------------------------------------- pages of the start screen
+    String shown = "";
+    /** Rebuilds the page. focus: an item to focus, "" for the first one, null to leave the focus where it is. */
+    void render(String focus) {
+        h.removeCallbacks(flush);
+        boolean changed = !tab.equals(shown); int keep = page != null && !changed ? page.goal : 0;
+        shown = tab;
+        home.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS); busy = true;
+        host.removeAllViews(); setCol = null;
+        page = new Ui.Slide(this, false, px(150), px(80));
+        Ui.Slide p = page;
+        p.moved = () -> { topFade.animate().alpha(p.goal > 8 ? 1 : 0).setDuration(250).start(); };
+        p.miss = (f, dir) -> dir == View.FOCUS_UP ? tabView() : f;
+        topFade.setAlpha(0);
+        Ui.Nav col = vbox(); page.addView(col, new FrameLayout.LayoutParams(-1, -2));
+        host.addView(page, fp(-1, -1, 0, 0, 0, 0, 0));
+        if ("home".equals(tab)) homePage(col); else if ("set".equals(tab)) setPage(col); else listPage(col, tab);
+        busy = false; home.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        if (sheet.getVisibility() == View.VISIBLE) home.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        if (focus != null) { View v = byId(page, focus); if (v == null) v = first(page); if (v == null) v = tabView(); v.requestFocus(); }
+        else if (keep > 0) page.post(() -> p.to(keep, true));
+        if (changed) { host.setAlpha(.55f); host.setTranslationY(px(8)); host.animate().alpha(1).translationY(0).setDuration(200).setInterpolator(dec).start(); }
+    }
+    /** Where Down from the top bar leads. */
+    View entry() { if ("set".equals(tab)) { View v = byId(page, "c-" + set); if (v != null) return v; } return first(page); }
+
+    static String logo(String url) { String x = Data.host(url); for (String[] s : Sites.ALL) if (Data.host(s[1]).replaceFirst("^hd\\.", "").equals(x.replaceFirst("^(hd|m)\\.", ""))) return s[2]; return null; }
+    View pageTile(Data.Page p, String key) {
+        View v = pageTile(p.t, Data.host(p.u), d.shot(p.u), logo(p.u), "p-" + p.u, () -> open(p.u));
+        v.setOnLongClickListener(x -> {
+            List<Data.Page> l = d.list(key); int i = 0; while (i < l.size() && !l.get(i).u.equals(p.u)) i++;
+            String next = i + 1 < l.size() ? "p-" + l.get(i + 1).u : i > 0 && l.size() > 1 ? "p-" + l.get(i - 1).u : "";   // never land on "clear history"
+            d.remove(key, p.u); render(next); toast("Удалено"); return true;
+        });
         return v;
     }
-    void toast(String t) { Toast.makeText(this, t, Toast.LENGTH_LONG).show(); }
 
-    // ---------------------------------------------------------------- home
-    void buildHome() {
-        LinearLayout top = box(false); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(px(48), 0, px(48), 0); top.setBackgroundColor(0x14FFFFFF);
-        ImageView g = icon("globe", 50); g.setColorFilter(BLUE); top.addView(g);
-        top.addView(text("Glass Browser", 28, Color.WHITE, true), lp(-2, -2, 16, 0, 34, 0));
-        tabs = box(false); top.addView(tabs, lp(-2, 76, 0, 0, 0, 0));
-        View gap = new View(this); LinearLayout.LayoutParams gl = lp(0, 1, 0, 0, 0, 0); gl.weight = 1; top.addView(gap, gl);
-        search = field("Поиск или адрес сайта"); top.addView(search, lp(350, 64, 10, 0, 10, 0));
-        search.setOnEditorActionListener((v, a, e) -> { if (a == EditorInfo.IME_ACTION_GO || e != null && e.getAction() == KeyEvent.ACTION_DOWN) { String q = v.getText().toString(); keyboard(v, false); if (!q.trim().isEmpty()) { v.setText(""); open(q); } } return true; });
-        top.addView(round("mic", this::voice));
-        chip = text("VPN…", 22, Color.WHITE, true); chip.setGravity(Gravity.CENTER); chip.setPadding(px(22), 0, px(22), 0);
-        top.addView(act(chip, 1, this::vpnSheet), lp(-2, 60, 12, 0, 12, 0));
-        LinearLayout c = box(true); c.setGravity(Gravity.END); clock = text("", 28, Color.WHITE, true); date = text("", 17, DIM, false); c.addView(clock); c.addView(date, lp(-2, -2, 0, 5, 0, 0)); top.addView(c, lp(-2, -2, 0, 0, 12, 0));
-        top.addView(round("gear", this::settings));
-        body = new FrameLayout(this); side = box(true);
-        home.addView(body, fp(-1, -1, 0, 170, 112, 0, 0));
-        home.addView(side, fp(150, -1, 0, 10, 150, 0, 0));
-        home.addView(top, fp(-1, 112, Gravity.TOP, 0, 0, 0, 0));
-        showTab("home", false); showVpn();
-        body.post(() -> body.requestFocus());
+    void homePage(LinearLayout col) {
+        List<Data.Page> r = d.list("hist");
+        Data.Page last = priv || r.isEmpty() ? null : r.get(0);
+        int hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String hi = priv ? "Приватный режим" : hr < 5 ? "Доброй ночи" : hr < 12 ? "Доброе утро" : hr < 18 ? "Добрый день" : "Добрый вечер";
+        LinearLayout in = vbox(); in.setTag("hero"); in.setGravity(Gravity.BOTTOM); in.setPadding(px(SIDE), 0, px(SIDE), px(48));
+        if (last != null && d.shot(last.u).exists()) {
+            ImageView iv = new ImageView(this); iv.setScaleType(ImageView.ScaleType.CENTER_CROP); iv.setBackgroundColor(0xFF1C1C1E); Ui.clipRound(iv, px(16)); load(iv, d.shot(last.u));
+            in.addView(iv, lp(176, 99, 0, 0, 0, 20));
+        }
+        in.addView(text(last != null ? "Последняя страница · " + Data.host(last.u) : "Glass Browser", 22, 2, c("kick")), lp(-1, 30, 0, 0, 0, 2));
+        String t = last != null ? last.t : hi;
+        TextView h1 = text(t, t.length() > 34 ? 60 : 84, 3, c("ink")); h1.setLetterSpacing(-0.035f); in.addView(h1, lp(-1, t.length() > 34 ? 78 : 104));
+        in.addView(text(last != null ? "Нажмите «Продолжить», чтобы вернуться" : priv ? "История не сохраняется, входы сотрутся при выключении" : "Выберите сайт ниже или введите адрес", 22, 1, c("mute")), lp(-1, 30, 0, 6, 0, 32));
+        LinearLayout b = hbox();
+        if (last != null) b.addView(button("play", "Продолжить", "h-go", true, () -> open(last.u)), lp(-2, 68, 0, 0, 18, 0));
+        b.addView(button("search", "Поиск или адрес сайта", "h-find", last == null, this::searchSheet), lp(-2, 68));
+        in.addView(b, lp(-1, 68));
+        col.addView(in, lp(-1, 640));
+        for (String[] ct : Sites.CATS) {
+            LinearLayout row = section(col, ct[1]);
+            for (String[] s : Sites.ALL) if ((" " + s[5] + " ").contains(" " + ct[0] + " ")) addTile(row, siteTile(s, "s-" + ct[0] + s[2], () -> open(s[1])));
+            if ("film".equals(ct[0]) && !priv && r.size() > 1) { LinearLayout q = section(col, "Недавние страницы"); for (Data.Page p : r.subList(1, Math.min(13, r.size()))) addTile(q, pageTile(p, "hist")); }
+        }
+        col.addView(space(), lp(-1, 40));
     }
 
-    EditText field(String hint) {
-        EditText e = new EditText(this); e.setHint(hint); e.setHintTextColor(DIM); e.setTextColor(Color.WHITE); e.setTextSize(0, 23 * k); e.setTypeface(reg); e.setSingleLine(); e.setBackground(focus(0x30FFFFFF, 32)); e.setPadding(px(28), 0, px(28), 0);
+    void listPage(LinearLayout col, String key) {
+        boolean m = "marks".equals(key); List<Data.Page> r = d.list(key);
+        col.addView(title(m ? "Закладки" : "История"), lp(-1, 76, SIDE, 145, SIDE, 3));
+        col.addView(text(r.isEmpty() ? (m ? "Пока пусто. На странице удержите OK и нажмите звёздочку." : "Здесь появятся страницы, которые вы открывали.") : "Удержите OK на странице, чтобы убрать её из списка", 24, 0, c("mute")), lp(-1, 32, SIDE, 0, SIDE, 36));
+        if (r.isEmpty()) return;
+        LinearLayout in = vbox(); col.addView(in, lp(-1, -2, SIDE, 0, SIDE, 0));
+        if (!m) { LinearLayout b = hbox(); b.addView(button("trash", "Очистить историю", "h-clear", false, () -> { d.clearHistory(); render(""); }), lp(-2, 68)); in.addView(b, lp(-1, 68, 0, 0, 0, 36)); }
+        Grid g = new Grid(in, 5);
+        for (Data.Page p : r) g.add(pageTile(p, key));
+        col.addView(space(), lp(-1, 60));
+    }
+
+    // ---------------------------------------------------------------- settings
+    void setPage(LinearLayout col) {
+        LinearLayout in = new LinearLayout(this); in.setClipChildren(false);
+        Ui.Nav l = vbox();
+        l.addView(title("Настройки"), lp(-1, 76, 28, 0, 0, 14));
+        for (String[] x : SETS) {
+            View v = srow(x[1], null, "c-" + x[0], () -> { View f = first(setCol); if (f != null) f.requestFocus(); });
+            v.setActivated(x[0].equals(set)); repaint(v);
+            View.OnFocusChangeListener o = v.getOnFocusChangeListener();
+            v.setOnFocusChangeListener((y, f) -> { if (f && !set.equals(x[0])) { set = x[0]; for (String[] z : SETS) { View q = byId(l, "c-" + z[0]); if (q != y) { q.setActivated(z[0].equals(set)); repaint(q); } else q.setActivated(true); } fillSet(false); } o.onFocusChange(y, f); });
+            l.addView(v, lp(-1, 78, 0, 0, 0, 6));
+        }
+        l.miss = (f, dir) -> dir == View.FOCUS_RIGHT ? first(setCol) : null;
+        in.addView(l, lp(588, -2, SIDE - 28, 0, 0, 0));
+        setCol = vbox(); setCol.miss = (f, dir) -> dir == View.FOCUS_LEFT ? byId(l, "c-" + set) : dir == View.FOCUS_UP ? null : f;
+        LinearLayout.LayoutParams p = fill(-2); p.setMargins(px(60), 0, px(SIDE), 0); in.addView(setCol, p);
+        col.addView(in, lp(-1, 850, 0, 150, 0, 0));
+        fillSet(false);
+    }
+    /** Fills the right column again, keeping the focus on the same line. */
+    void fillSet(boolean move) {
+        if (setCol == null) return;
+        View f = setCol.findFocus(); String id = f == null ? null : (String) f.getTag(R_ID);
+        home.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS); busy = true;
+        setCol.removeAllViews(); lines(setCol, set, () -> fillSet(false));
+        busy = false; home.setDescendantFocusability(sheet.getVisibility() == View.VISIBLE ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        if (id != null) { View v = byId(setCol, id); if (v == null) v = first(setCol); if (v != null) v.requestFocus(); }
+        else if (!move) { setCol.setAlpha(0); setCol.animate().alpha(1).setDuration(140).start(); }
+    }
+    void line(LinearLayout l, String a, String b, String id, Runnable r) { l.addView(srow(a, b, id, r), lp(-1, 78, 0, 0, 0, 6)); }
+    void flip(LinearLayout l, String a, String key, Runnable again) { line(l, a, d.on(key, true) ? "Включено" : "Выключено", "x-" + key, () -> { d.set(key, !d.on(key, true)); if (web != null) tune(web); again.run(); }); }
+    void head(LinearLayout l, String t) { l.addView(text(t, 28, 2, c("ink")), lp(-1, 40, 28, 18, 0, 20)); }
+
+    void lines(LinearLayout l, String what, Runnable again) {
+        switch (what) {
+            case "vpn":
+                boolean on = d.on("vpn", true) && !"off".equals(Tunnel.state);
+                head(l, vpnTitle());
+                line(l, "VPN в браузере", on ? "Включён" : "Выключен", "x-vpn", () -> { if (on) vpnOff(); else vpnOn(); again.run(); });
+                line(l, "Сервер", Tunnel.pick == null ? "Самый быстрый" : "Выбран вручную", "x-srv", this::serverSheet);
+                Intent g = norka(); if (g != null) line(l, "Норка", "VPN на весь телевизор", "x-nor", () -> startActivity(g));
+                l.addView(para(NOTE, 22, c("mute")), lp(-1, -2, 28, 24, 28, 0));
+                break;
+            case "page":
+                head(l, "Страницы");
+                flip(l, "Блокировать рекламу", "ads", again);
+                flip(l, "Полные версии сайтов", "desktop", again);
+                line(l, "Размер текста", d.num("zoom", 100) + "%", "x-zoom", () -> { zoom(false); again.run(); });
+                if (!webShown()) line(l, "Приватный режим", priv ? "Включён" : "Выключен", "x-priv", () -> { setPrivate(!priv); again.run(); });
+                break;
+            case "look":
+                head(l, "Обои и цвета");
+                LinearLayout w = vbox(); l.addView(w, lp(-1, -2, 28, 0, 0, 0)); Grid gr = new Grid(w, 3);
+                for (int i : Themes.ORDER) gr.add(wallTile(i, i == d.num("wall", 6), "w-" + i, () -> { d.num("wall", i, true); paint(); View v = byId(page, "w-" + i); if (v != null) v.requestFocus(); }));
+                break;
+            default:
+                head(l, "Glass Browser " + BuildConfig.VERSION_NAME);
+                line(l, "avail".equals(upd.state) ? "Установить новую версию" : "Проверить обновления", updText(upd.state, upd.ver, 0), "x-upd", () -> { if ("avail".equals(upd.state)) upd.install(); else upd.check(false); });
+                View v = l.getChildAt(l.getChildCount() - 1); updRow = (TextView) ((ViewGroup) v).getChildAt(1);
+                l.addView(para("Браузер сам проверяет новые версии на GitHub и предлагает их установить.", 22, c("mute")), lp(-1, -2, 28, 24, 28, 0));
+        }
+    }
+    static final String NOTE = "Бесплатные серверы из списка vpnobratno.info держат добровольцы проекта VPN Gate. Они могут вести журнал сайтов, которые вы открываете. Для банков и важных входов VPN лучше выключить.";
+    TextView updRow;
+    String updText(String s, String v, int p) { return "checking".equals(s) ? "Проверяю…" : "none".equals(s) ? "Новых версий нет" : "avail".equals(s) ? "Версия " + v : "dl".equals(s) ? "Загрузка " + p + "%" : "inst".equals(s) ? "Устанавливаю…" : "err".equals(s) ? "Не получилось" : ""; }
+    void onUpdate(String s, String v, int p) {
+        if ("avail".equals(s)) { if ("set".equals(tab) && "upd".equals(set)) fillSet(true); else if (sheet.getVisibility() != View.VISIBLE) toast("Вышла версия " + v + ". Обновить можно в настройках."); }
+        else if (updRow != null) updRow.setText(updText(s, v, p));
+    }
+
+    // ---------------------------------------------------------------- panels over the screen
+    void cover(View v, FrameLayout.LayoutParams p, boolean side) {
+        if (sheet.getVisibility() != View.VISIBLE) before = getCurrentFocus();
+        sheet.setVisibility(View.VISIBLE); home.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS); webBox.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        boolean first = sheet.getChildCount() == 0;
+        sheet.removeAllViews(); sheet.setBackgroundColor(0x59000000);
+        sheet.addView(v, p);
+        if (first) { if (side) v.setTranslationX(px(16)); else v.setTranslationY(px(-10)); v.setAlpha(0); v.animate().translationX(0).translationY(0).alpha(1).setDuration(160).setInterpolator(dec).start(); }
+    }
+    /** The launcher's control panel on the right. Returns the column to fill. */
+    LinearLayout openSheet(String title) {
+        panel = title;
+        LinearLayout p = vbox(); p.setBackground(round(c("sheet"), c("line"), 1, 44)); p.setPadding(px(20), px(36), px(20), px(28));
+        p.addView(text(title, 32, 3, c("ink")), lp(-1, 43, 18, 0, 0, 10));
+        FrameLayout clip = frame(); Ui.clipRound(clip, px(28));
+        Ui.Slide s = new Ui.Slide(this, false, px(16), px(16));
+        Ui.Nav l = vbox(); l.setPadding(px(12), px(12), px(12), px(12)); s.addView(l, new FrameLayout.LayoutParams(-1, -2)); clip.addView(s, fp(-1, -1, 0, 0, 0, 0, 0));
+        p.addView(clip, new LinearLayout.LayoutParams(-1, 0, 1));
+        cover(p, fp(640, -1, Gravity.END, 0, 24, 24, 24), true);
+        return l;
+    }
+    void focusSheet(LinearLayout l, String id) { View v = byId(l, id); if (v == null) v = first(l); if (v != null) v.requestFocus(); }
+    void closeSheet() {
+        if (sheet.getVisibility() != View.VISIBLE) return;
+        keyboard(sheet, false); getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        busy = true; panel = ""; sheet.setVisibility(View.GONE); sheet.removeAllViews(); busy = false;
+        home.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS); webBox.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        if (webShown()) web.requestFocus();
+        else if (before == null || !before.isAttachedToWindow() || !before.requestFocus()) { View v = byId(page, lastId); (v != null ? v : tabView()).requestFocus(); }
+        before = null;
+    }
+    void wide(LinearLayout l, View v) { l.addView(v, lp(-1, 110, 0, 0, 0, 16)); }
+
+    /** Settings that matter while a page is open. */
+    void settings() {
+        LinearLayout l = openSheet("Настройки"); again = () -> { View f = l.findFocus(); String id = f == null ? null : (String) f.getTag(R_ID); l.removeAllViews(); quickSet(l); focusSheet(l, id); };
+        quickSet(l); focusSheet(l, null);
+    }
+    Runnable again;
+    void quickSet(LinearLayout l) {
+        boolean a = d.on("ads", true), full = d.on("desktop", true);
+        wide(l, quick("shield", "VPN", vpnState(), "on".equals(Tunnel.state), "q-vpn", this::vpnSheet));
+        wide(l, quick("minus", "Блокировка рекламы", a ? "Включена" : "Выключена", a, "q-ads", () -> { d.set("ads", !a); if (web != null) tune(web); again.run(); }));
+        wide(l, quick("tv", "Полные версии сайтов", full ? "Включены, как на компьютере" : "Мобильные версии", full, "q-desk", () -> { d.set("desktop", !full); if (web != null) { tune(web); web.reload(); } again.run(); }));
+        wide(l, quick("zoom", "Размер текста", d.num("zoom", 100) + "%", d.num("zoom", 100) != 100, "q-zoom", () -> { zoom(false); again.run(); }));
+    }
+
+    void searchSheet() {
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        LinearLayout p = vbox(); p.setBackground(round(c("sheet"), c("line"), 1, 44)); p.setPadding(px(34), px(34), px(34), px(34));
+        ((Ui.Nav) p).miss = null;
+        p.addView(text("Поиск или адрес сайта", 32, 3, c("ink")), lp(-1, 43, 8, 0, 0, 24));
+        LinearLayout l = hbox(); EditText e = field();
+        l.addView(e, fill(76)); l.addView(ccBtn("mic", null, () -> { closeSheet(); voice(); }), lp(60, 60, 22, 0, 0, 0)); p.addView(l, lp(-1, 76));
+        Ui.Flow fl = new Ui.Flow(this, px(14), px(14)); Set<String> seen = new LinkedHashSet<>();
+        if (!priv) for (Data.Page x : d.list("hist")) if (!x.u.isEmpty()) seen.add(Data.host(x.u));
+        for (String[] s : Sites.ALL) seen.add(Data.host(s[1]));
+        int n = 0; for (String s : seen) { if (s.isEmpty()) continue; if (n++ == 9) break; fl.addView(chip(s, null, () -> open(s)), new ViewGroup.LayoutParams(-2, px(56))); }
+        p.addView(fl, lp(-1, -2, 0, 26, 0, 0));
+        cover(p, fp(1500, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 60, 0, 0), false);
+        e.requestFocus(); e.postDelayed(() -> { if (e.isAttachedToWindow()) keyboard(e, true); }, 200);
+    }
+    EditText field() {
+        EditText e = new EditText(this);
+        e.setHint("Например: rutube.ru или прогноз погоды"); e.setTextSize(0, 27 * k); e.setTypeface(tf[1]); e.setSingleLine(); e.setPadding(px(32), 0, px(32), 0);
         e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI); e.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI); e.setShowSoftInputOnFocus(false);
+        View.OnFocusChangeListener f = (v, on) -> { e.setBackground(on ? round(c("fbg"), 0, 0, 38) : glass(38)); e.setTextColor(on ? c("ffg") : c("ink")); e.setHintTextColor(on ? c("ffg2") : c("mute")); };
+        f.onFocusChange(e, false); e.setOnFocusChangeListener(f);
         e.setOnClickListener(v -> keyboard(e, true));
+        e.setOnEditorActionListener((v, a, ev) -> { if (a == EditorInfo.IME_ACTION_GO || ev != null && ev.getAction() == KeyEvent.ACTION_DOWN) { String q = v.getText().toString(); if (!q.trim().isEmpty()) open(q); } return true; });
         return e;
     }
     void keyboard(View v, boolean on) { InputMethodManager m = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE); if (on) { v.requestFocus(); m.showSoftInput(v, InputMethodManager.SHOW_FORCED); } else m.hideSoftInputFromWindow(v.getWindowToken(), 0); }
-    View round(String ic, Runnable r) { FrameLayout f = new FrameLayout(this); f.addView(icon(ic, 34), fp(34, 34, Gravity.CENTER, 0, 0, 0, 0)); f.setBackground(focus(0x18FFFFFF, 30)); f.setLayoutParams(lp(60, 60, 0, 0, 0, 0)); return act(f, 1.08f, r); }
 
-    void showTab(String t, boolean keep) {
-        tab = t; tabs.removeAllViews();
-        for (String[] x : new String[][]{{"home", "Главная"}, {"marks", "Закладки"}, {"hist", "История"}, {"priv", "Приватно"}}) {
-            TextView v = text(x[1], 24, x[0].equals(tab) ? Color.WHITE : DIM, x[0].equals(tab)); v.setGravity(Gravity.CENTER); v.setPadding(px(18), 0, px(18), 0); v.setBackground(focus(x[0].equals(tab) ? 0x24FFFFFF : 0, 22));
-            tabs.addView(act(v, 1, () -> { if ("priv".equals(x[0])) setPrivate(!priv); showTab(x[0], true); }), lp(-2, 60, 2, 8, 2, 8));
-            if (keep && x[0].equals(tab)) v.requestFocus();
-        }
-        side.removeAllViews(); side.setVisibility("home".equals(t) ? View.VISIBLE : View.GONE);
-        for (String[] x : Sites.CATS) {
-            boolean on = x[0].equals(cat); LinearLayout l = box(true); l.setGravity(Gravity.CENTER); ImageView i = icon(x[2], 38); i.setColorFilter(on ? BLUE : DIM); l.addView(i); l.addView(text(x[1], 19, on ? Color.WHITE : DIM, on), lp(-2, -2, 0, 9, 0, 0)); l.setBackground(focus(on ? 0x28FFFFFF : 0, 20));
-            side.addView(act(l, 1, () -> { cat = x[0]; showTab("home", false); for (int n = 0; n < Sites.CATS.length; n++) if (Sites.CATS[n][0].equals(cat)) side.getChildAt(n).requestFocus(); }), lp(140, 112, 0, 0, 0, 10));
-        }
-        fillBody();
-    }
-
-    void fillBody() {
-        body.removeAllViews();
-        ScrollView sc = new ScrollView(this); sc.setVerticalScrollBarEnabled(false); sc.setClipToPadding(false); sc.setClipChildren(false); sc.setPadding(px(30), px(30), px(48), px(40)); sc.setFocusable(false);
-        LinearLayout l = box(true); sc.addView(l); body.addView(sc);
-        if ("home".equals(tab)) {
-            l.addView(text("Быстрый доступ", 26, Color.WHITE, true), lp(-2, -2, 0, 0, 0, 20));
-            LinearLayout row = null; int n = 0;
-            for (String[] s : Sites.ALL) {
-                if (!"all".equals(cat) && !(" " + s[3] + " ").contains(" " + cat + " ")) continue;
-                if (n++ % 6 == 0) { row = box(false); l.addView(row, lp(-1, -2, 0, 0, 0, 22)); }
-                row.addView(tile(s[0], s[1], Color.parseColor(s[2])), lp(258, 176, 0, 0, 22, 0));
-            }
-            List<Data.Page> r = d.list("hist");
-            if (!r.isEmpty()) {
-                l.addView(text("Продолжить", 26, Color.WHITE, true), lp(-2, -2, 0, 16, 0, 20));
-                HorizontalScrollView hs = new HorizontalScrollView(this); hs.setHorizontalScrollBarEnabled(false); hs.setClipChildren(false); hs.setClipToPadding(false); hs.setFocusable(false);
-                LinearLayout hl = box(false); hs.addView(hl); l.addView(hs, lp(-1, -2, 0, 0, 0, 30));
-                for (Data.Page p : r.subList(0, Math.min(12, r.size()))) hl.addView(card(p), lp(400, 300, 0, 8, 22, 8));
-            }
-        } else if ("priv".equals(tab)) {
-            l.addView(text(priv ? "Приватный режим включён" : "Приватный режим выключен", 34, Color.WHITE, true), lp(-2, -2, 0, 20, 0, 18));
-            TextView t = text("История не сохраняется, а входы и cookie этого режима стираются, когда он выключается. Нажми «Приватно» ещё раз, чтобы переключить.", 24, DIM, false); t.setSingleLine(false); t.setLineSpacing(0, 1.3f); l.addView(t, lp(1200, -2, 0, 0, 0, 0));
-        } else {
-            String key = "marks".equals(tab) ? "marks" : "hist"; List<Data.Page> r = d.list(key);
-            if (r.isEmpty()) l.addView(text("marks".equals(key) ? "Закладок пока нет. На странице удержи OK и выбери звёздочку." : "История пуста.", 26, DIM, false));
-            else if ("hist".equals(key)) l.addView(row("Очистить историю", "", () -> { d.clearHistory(); showTab("hist", true); }), lp(1500, 74, 0, 0, 0, 12));
-            for (Data.Page p : r) {
-                View v = row(p.t, Data.host(p.u), () -> open(p.u));
-                v.setOnLongClickListener(x -> { d.remove(key, p.u); showTab(tab, true); toast("Удалено"); return true; });
-                l.addView(v, lp(1500, 74, 0, 0, 0, 12));
-            }
-        }
-    }
-
-    View tile(String name, String url, int col) {
-        FrameLayout f = new FrameLayout(this); f.setBackground(focus(Color.argb(0x70, Color.red(col), Color.green(col), Color.blue(col)), 24));
-        Bitmap b = Data.get(d.icon(url));
-        if (b != null && b.getWidth() >= 32) { ImageView i = new ImageView(this); i.setImageBitmap(b); f.addView(i, fp(70, 70, Gravity.CENTER_HORIZONTAL, 0, 30, 0, 0)); }
-        else { TextView t = text(name.substring(0, 1).toUpperCase(), 40, Color.WHITE, true); t.setGravity(Gravity.CENTER); t.setBackground(shape(col, 20, 0x40FFFFFF, 1.5f)); f.addView(t, fp(74, 74, Gravity.CENTER_HORIZONTAL, 0, 28, 0, 0)); }
-        f.addView(text(name, 23, Color.WHITE, true), fp(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM, 0, 0, 0, 24));
-        return act(f, 1.06f, () -> open(url));
-    }
-
-    View card(Data.Page p) {
-        LinearLayout l = box(true); l.setBackground(focus(0x24FFFFFF, 24)); l.setPadding(px(8), px(8), px(8), px(8));
-        ImageView i = new ImageView(this); i.setScaleType(ImageView.ScaleType.CENTER_CROP); i.setBackground(shape(0x30000000, 18, 0, 0)); i.setClipToOutline(true); i.setImageBitmap(Data.get(d.shot(p.u))); l.addView(i, lp(-1, 198, 0, 0, 0, 0));
-        l.addView(text(p.t, 22, Color.WHITE, true), lp(-1, -2, 10, 14, 10, 0)); l.addView(text(Data.host(p.u), 18, DIM, false), lp(-1, -2, 10, 8, 10, 0));
-        return act(l, 1.04f, () -> open(p.u));
-    }
-
-    View row(String a, String b, Runnable r) {
-        LinearLayout l = box(false); l.setGravity(Gravity.CENTER_VERTICAL); l.setPadding(px(26), 0, px(26), 0); l.setBackground(focus(0x1CFFFFFF, 20));
-        LinearLayout.LayoutParams p = lp(0, -2, 0, 0, 20, 0); p.weight = 1; l.addView(text(a, 24, Color.WHITE, true), p); TextView t = text(b, 21, DIM, false); t.setMaxWidth(px(480)); l.addView(t); return act(l, 1, r);
-    }
-
-    // ---------------------------------------------------------------- side sheet: settings and VPN
-    LinearLayout openSheet(String title) {
-        sheet.removeAllViews(); sheet.setVisibility(View.VISIBLE); sheet.setBackgroundColor(0x99000000);
-        ScrollView s = new ScrollView(this); s.setFocusable(false); s.setBackground(shape(0xF5101C30, 36, 0x30FFFFFF, 1.5f)); s.setPadding(px(34), px(38), px(34), px(30)); LinearLayout l = box(true); s.addView(l); sheet.addView(s, fp(780, -1, Gravity.END, 0, 24, 24, 24));
-        l.addView(text(title, 34, Color.WHITE, true), lp(-1, -2, 6, 0, 0, 26));
-        home.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS); l.post(l::requestFocus);
-        return l;
-    }
-    void closeSheet() { sheet.setVisibility(View.GONE); sheet.removeAllViews(); home.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS); if (webShown()) web.requestFocus(); else (body.getFocusedChild() == null ? body : home).requestFocus(); }
-    void add(LinearLayout l, String a, String b, Runnable r) { l.addView(row(a, b, r), lp(-1, 82, 0, 0, 0, 12)); }
-    void flip(LinearLayout l, String a, String key, boolean def) { add(l, a, d.on(key, def) ? "Вкл." : "Выкл.", () -> { d.set(key, !d.on(key, def)); if (web != null) tune(web); int i = l.indexOfChild(l.getFocusedChild()); settings(); LinearLayout n = (LinearLayout) ((ViewGroup) sheet.getChildAt(0)).getChildAt(0); n.post(() -> { if (n.getChildAt(i) != null) n.getChildAt(i).requestFocus(); }); }); }
-    TextView updRow;
-
-    void settings() {
-        LinearLayout l = openSheet("Настройки");
-        add(l, "VPN", vpnState(), this::vpnSheet);
-        flip(l, "Блокировать рекламу", "ads", true);
-        flip(l, "Полные версии сайтов", "desktop", true);
-        add(l, "Обновление", "avail".equals(upd.state) ? "Установить " + upd.ver : "Версия " + BuildConfig.VERSION_NAME, () -> { if ("avail".equals(upd.state)) upd.install(); else upd.check(false); });
-        updRow = (TextView) ((ViewGroup) l.getChildAt(l.getChildCount() - 1)).getChildAt(1);
-    }
-    void onUpdate(String s, String v, int p) {
-        String t = "checking".equals(s) ? "Проверяю…" : "none".equals(s) ? "Новых версий нет" : "avail".equals(s) ? "Установить " + v : "dl".equals(s) ? "Загрузка " + p + "%" : "inst".equals(s) ? "Устанавливаю…" : "Не получилось проверить";
-        if (updRow != null) updRow.setText(t);
-        if ("avail".equals(s) && sheet.getVisibility() != View.VISIBLE) toast("Вышла версия " + v + ". Обновить можно в настройках браузера.");
-    }
-
+    // ---------------------------------------------------------------- VPN
     /** Starts the built-in VPN; the first time Android asks the user to allow it. */
     void vpnOn() {
         d.set("vpn", true);
@@ -273,34 +417,40 @@ public class MainActivity extends Activity {
         if ("on".equals(s) || "off".equals(s)) { vpn.country = ""; vpn.failed = false; vpn.check(); if (later != null) { String u = later; later = null; if (webShown()) web.loadUrl(u); } }
         showVpn();
     }
+    String back;     // the tile a page was opened from
     String later;    // a page waiting for the VPN
 
+    boolean ru() { return "RU".equals(vpn.country) && !"wait".equals(Tunnel.state) && !"err".equals(Tunnel.state); }
     String vpnState() {
         if ("wait".equals(Tunnel.state)) return "Подключаю VPN…";
         if ("err".equals(Tunnel.state)) return "VPN не отвечает";
         return vpn.country.isEmpty() ? (vpn.failed ? "Нет связи" : "Проверяю…") : "RU".equals(vpn.country) ? "Россия" : new Locale("", vpn.country).getDisplayCountry(new Locale("ru"));
     }
+    String vpnTitle() { Servers.S n = Tunnel.now; return vpnState() + ("on".equals(Tunnel.state) && n != null ? ", сервер: " + n.city : vpn.other() ? ", включён VPN другого приложения" : ""); }
     void showVpn() {
-        boolean ru = "RU".equals(vpn.country) && !"wait".equals(Tunnel.state) && !"err".equals(Tunnel.state);
-        chip.setText(ru ? "● Россия" : "○ " + vpnState()); chip.setTextColor(ru ? 0xFF7BE3A0 : 0xFFFFC46B); chip.setBackground(focus(ru ? 0x3030C070 : 0x30FF9A30, 30));
+        vpnText.setText(vpnState()); dot.setColor(ru() ? GREEN : AMBER);
+        if ("VPN".equals(panel)) again.run(); else if (setCol != null && "vpn".equals(set) && !webShown()) fillSet(true);
     }
+    Intent norka() { Intent g = getPackageManager().getLeanbackLaunchIntentForPackage(Vpn.NORKA); return g != null ? g : getPackageManager().getLaunchIntentForPackage(Vpn.NORKA); }
     void vpnSheet() {
-        LinearLayout l = openSheet("VPN");
-        Servers.S n = Tunnel.now; boolean on = d.on("vpn", true) && !"off".equals(Tunnel.state);
-        TextView t = text(vpnState() + ("on".equals(Tunnel.state) && n != null ? ". Сервер: " + n.city : vpn.other() ? ". Включён VPN другого приложения." : ""), 24, "RU".equals(vpn.country) ? 0xFF7BE3A0 : 0xFFFFC46B, false); t.setSingleLine(false); l.addView(t, lp(-1, -2, 6, 0, 0, 24));
-        add(l, "VPN в браузере", on ? "Вкл." : "Выкл.", () -> { closeSheet(); if (on) vpnOff(); else vpnOn(); });
-        add(l, "Выбрать сервер", Tunnel.pick == null ? "Самый быстрый" : "Свой выбор", this::serverSheet);
-        Intent g = getPackageManager().getLeanbackLaunchIntentForPackage(Vpn.NORKA); if (g == null) g = getPackageManager().getLaunchIntentForPackage(Vpn.NORKA);
-        if (g != null) { Intent go = g; add(l, "Открыть Норку", "VPN на весь телевизор", () -> { closeSheet(); startActivity(go); }); }
-        TextView w = text("Бесплатные серверы из списка vpnobratno.info держат добровольцы проекта VPN Gate. Они могут вести журнал сайтов, которые ты открываешь. Для банков и важных входов VPN лучше выключить.", 20, DIM, false); w.setSingleLine(false); w.setLineSpacing(0, 1.25f); l.addView(w, lp(-1, -2, 6, 14, 0, 0));
+        LinearLayout l = openSheet("VPN"); again = () -> { View f = l.findFocus(); String id = f == null ? null : (String) f.getTag(R_ID); l.removeAllViews(); quickVpn(l); focusSheet(l, id); };
+        quickVpn(l); focusSheet(l, null);
+    }
+    void quickVpn(LinearLayout l) {
+        boolean on = d.on("vpn", true) && !"off".equals(Tunnel.state);
+        wide(l, quick("shield", "VPN в браузере", on ? vpnTitle() : "Выключен", on, "q-on", () -> { if (on) vpnOff(); else vpnOn(); if (!"VPN".equals(panel)) return; again.run(); }));
+        wide(l, quick("globe", "Сервер", Tunnel.pick == null ? "Самый быстрый" : "Выбран вручную", false, "q-srv", this::serverSheet));
+        Intent g = norka(); if (g != null) wide(l, quick("src", "Норка", "VPN на весь телевизор", false, "q-nor", () -> { closeSheet(); startActivity(g); }));
+        l.addView(para(NOTE, 20, c("dim")), lp(-1, -2, 6, 8, 6, 0));
     }
     void serverSheet() {
         LinearLayout l = openSheet("Серверы");
-        add(l, "Самый быстрый", Tunnel.pick == null ? "Выбран" : "", () -> { Tunnel.pick = null; closeSheet(); vpnOn(); });
+        line(l, "Самый быстрый", Tunnel.pick == null ? "Выбран" : "", "auto", () -> { Tunnel.pick = null; closeSheet(); vpnOn(); });
+        focusSheet(l, null);
         new Thread(() -> { List<Servers.S> a = new Servers(this).list(Tunnel.under(this), false); h.post(() -> {
-            if (l.getParent() == null || l.getParent() != sheet.getChildAt(0)) return;
-            if (a.isEmpty()) l.addView(text("Список сейчас недоступен", 22, DIM, false), lp(-1, -2, 6, 10, 0, 0));
-            for (Servers.S x : a) add(l, x.city, (Tunnel.now != null && x.name.equals(Tunnel.now.name) ? "Сейчас. " : "") + x.info, () -> { Tunnel.pick = x.name; closeSheet(); vpnOn(); });
+            if (!l.isAttachedToWindow()) return;
+            if (a.isEmpty()) l.addView(text("Список сейчас недоступен", 22, 0, c("mute")), lp(-1, -2, 28, 14, 0, 0));
+            for (Servers.S x : a) line(l, x.city, Tunnel.now != null && x.name.equals(Tunnel.now.name) ? "Сейчас" : x.info, x.name, () -> { Tunnel.pick = x.name; closeSheet(); vpnOn(); });
         }); }, "servers").start();
     }
 
@@ -314,11 +464,12 @@ public class MainActivity extends Activity {
     }
 
     void open(String q) {
+        if (!webShown()) back = lastId;
         if (web == null) makeWeb();
         if (sheet.getVisibility() == View.VISIBLE) closeSheet();
         webBox.setVisibility(View.VISIBLE); home.setVisibility(View.GONE);
         fresh = true; later = null; web.requestFocus();
-        if ("wait".equals(Tunnel.state) || "err".equals(Tunnel.state)) { later = address(q); web.loadDataWithBaseURL(null, "<body style='background:#0A1424;color:#9FB0C8;font:26px sans-serif;display:flex;height:95vh;align-items:center;justify-content:center'>Подключаю VPN, страница откроется сама…", "text/html", "utf-8", null); }
+        if ("wait".equals(Tunnel.state) || "err".equals(Tunnel.state)) { later = address(q); web.loadDataWithBaseURL(null, "<body style='background:#2a070c;color:#F3E6BD;font:26px sans-serif;display:flex;height:95vh;align-items:center;justify-content:center'>Подключаю VPN, страница откроется сама…", "text/html", "utf-8", null); }
         else web.loadUrl(address(q)); cur.wake();
     }
     boolean fresh;   // the first page after home: Back leads home, not to the page before it
@@ -329,11 +480,13 @@ public class MainActivity extends Activity {
         later = null;
         if (web != null) { web.stopLoading(); web.loadUrl("about:blank"); fresh = true; }
         webBox.setVisibility(View.GONE); home.setVisibility(View.VISIBLE);
-        showTab(tab, false); body.requestFocus();
+        render(back == null ? "" : back);
     }
 
     void setPrivate(boolean on) {
         priv = on;
+        privBtn.setActivated(on); repaint(privBtn); if ("home".equals(tab)) render(null);
+        toast(on ? "Приватный режим: история не сохраняется" : "Приватный режим выключен, его входы и cookie стёрты");
         if (web != null) { webBox.removeAllViews(); web.destroy(); web = null; bar = null; }
         if (!on && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) h.postDelayed(() -> { try { ProfileStore.getInstance().deleteProfile("private"); } catch (Exception ignored) { } }, 500);
     }
@@ -352,7 +505,7 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { String c = r.getUrl().getScheme(); return !"http".equals(c) && !"https".equals(c); }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return blockAds && !r.isForMainFrame() && Sites.ad(r.getUrl().getHost()) ? new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0])) : null; }
             @Override public void onPageFinished(WebView v, String u) {
-                if (!u.startsWith("http")) return;
+                if (!u.startsWith("http") || !webShown()) return;
                 if (fresh) { v.clearHistory(); fresh = false; }
                 if (!priv) { d.add("hist", v.getTitle(), u, 60); h.removeCallbacks(snap); h.postDelayed(snap, 3000); }
             }
@@ -394,27 +547,36 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- page menu (hold OK)
     void showBar() {
         hideBar(); if (web == null) return;
-        LinearLayout l = box(false); l.setGravity(Gravity.CENTER); l.setPadding(px(18), px(14), px(18), px(14)); l.setBackground(shape(0xF2101C30, 48, 0x40FFFFFF, 1.5f));
         String u = web.getUrl() == null ? "" : web.getUrl(); boolean m = d.has("marks", u);
-        Object[][] b = {{"home", (Runnable) this::goHome}, {"back", (Runnable) () -> { if (web.canGoBack()) web.goBack(); }}, {"fwd", (Runnable) () -> { if (web.canGoForward()) web.goForward(); }}, {"reload", (Runnable) () -> web.reload()},
-                {"star", (Runnable) () -> { if (m) d.remove("marks", u); else d.add("marks", web.getTitle(), u, 200); toast(m ? "Убрано из закладок" : "Добавлено в закладки"); }}, {"zoom", (Runnable) this::zoom}, {"mic", (Runnable) this::voice}, {"shield", (Runnable) this::vpnSheet}, {"gear", (Runnable) this::settings}};
-        for (Object[] x : b) { FrameLayout v = (FrameLayout) round((String) x[0], () -> { hideBar(); ((Runnable) x[1]).run(); }); if (m && "star".equals(x[0])) ((ImageView) v.getChildAt(0)).setColorFilter(0xFFFFC46B); l.addView(v, lp(76, 72, 6, 0, 6, 0)); }
-        TextView t = text(Data.host(u), 22, DIM, false); t.setMaxWidth(px(360)); l.addView(t, lp(-2, -2, 18, 0, 14, 0));
-        bar = l; webBox.addView(l, fp(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0, 0, 36)); l.post(() -> l.getChildAt(0).requestFocus());
+        Ui.Nav l = hbox(); l.miss = null; l.setPadding(px(20), px(16), px(34), px(16)); l.setBackground(round(c("sheet"), c("line"), 1, 46));
+        TextView t = text(Data.host(u), 24, 2, c("ink")); t.setWidth(px(270));
+        Object[][] b = {{"home", "На главную", (Runnable) this::goHome}, {"back", "Назад", (Runnable) () -> { if (web.canGoBack()) web.goBack(); }}, {"fwd", "Вперёд", (Runnable) () -> { if (web.canGoForward()) web.goForward(); }}, {"reload", "Обновить", (Runnable) () -> web.reload()},
+                {"star", m ? "Убрать из закладок" : "В закладки", (Runnable) () -> { if (m) d.remove("marks", u); else d.add("marks", web.getTitle(), u, 200); toast(m ? "Убрано из закладок" : "Добавлено в закладки"); }}, {"zoom", "Размер текста", (Runnable) () -> zoom(true)},
+                {"search", "Поиск", (Runnable) this::searchSheet}, {"mic", "Голосом", (Runnable) this::voice}, {"shield", "VPN", (Runnable) this::vpnSheet}, {"gear", "Настройки", (Runnable) this::settings}};
+        for (Object[] x : b) {
+            View v = ccBtn((String) x[0], null, () -> { hideBar(); ((Runnable) x[2]).run(); });
+            if (m && "star".equals(x[0])) { v.setActivated(true); repaint(v); }
+            View.OnFocusChangeListener o = v.getOnFocusChangeListener(); v.setOnFocusChangeListener((y, f) -> { o.onFocusChange(y, f); if (f) t.setText((String) x[1]); });
+            l.addView(v, lp(60, 60, l.getChildCount() == 0 ? 0 : 16, 0, 0, 0));
+        }
+        l.addView(t, lp(-2, -2, 28, 0, 0, 0));
+        bar = l; webBox.addView(l, fp(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, 0, 0, 60));
+        l.setAlpha(0); l.setTranslationY(px(10)); l.animate().alpha(1).translationY(0).setDuration(160).setInterpolator(dec).start(); l.getChildAt(0).requestFocus();
     }
     void hideBar() { if (bar != null) { webBox.removeView(bar); bar = null; if (web != null) web.requestFocus(); } }
-    void zoom() { int z = d.num("zoom", 100); z = z >= 175 ? 75 : z + 25; d.num("zoom", z, true); if (web != null) web.getSettings().setTextZoom(z); toast("Размер текста " + z + "%"); }
+    void zoom(boolean say) { int z = d.num("zoom", 100); z = z >= 175 ? 75 : z + 25; d.num("zoom", z, true); if (web != null) web.getSettings().setTextZoom(z); if (say) toast("Размер текста " + z + "%"); }
 
     void voice() {
         try { startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"), VOICE); }
         catch (Exception e) { toast("Голосовой ввод на телевизоре недоступен"); }
     }
-    @Override protected void onActivityResult(int q, int r, Intent i) { if (q == ALLOW) { if (r == RESULT_OK) vpnOn(); else { d.set("vpn", false); vpn.check(); toast("VPN выключен. Включить его можно кнопкой со страной вверху."); } return; } if (q == VOICE && r == RESULT_OK && i != null) { List<String> l = i.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS); if (l != null && !l.isEmpty()) open(l.get(0)); } }
+    @Override protected void onActivityResult(int q, int r, Intent i) { if (q == ALLOW) { if (r == RESULT_OK) vpnOn(); else { d.set("vpn", false); vpn.check(); toast("VPN выключен. Включить его можно в меню VPN слева вверху."); } return; } if (q == VOICE && r == RESULT_OK && i != null) { List<String> l = i.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS); if (l != null && !l.isEmpty()) open(l.get(0)); } }
 
     // ---------------------------------------------------------------- remote
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int c = e.getKeyCode(); boolean down = e.getAction() == KeyEvent.ACTION_DOWN, first = down && e.getRepeatCount() == 0;
-        Runnable r = c == KeyEvent.KEYCODE_PROG_RED ? this::voice : c == KeyEvent.KEYCODE_PROG_GREEN ? () -> tabFromKey("marks") : c == KeyEvent.KEYCODE_PROG_YELLOW ? () -> tabFromKey("hist") : c == KeyEvent.KEYCODE_PROG_BLUE ? this::zoom : null;
+        if (down) Ui.Slide.fast = e.getRepeatCount() > 1;
+        Runnable r = c == KeyEvent.KEYCODE_PROG_RED ? this::voice : c == KeyEvent.KEYCODE_PROG_GREEN ? () -> tabFromKey("marks") : c == KeyEvent.KEYCODE_PROG_YELLOW ? () -> tabFromKey("hist") : c == KeyEvent.KEYCODE_PROG_BLUE ? () -> zoom(true) : null;
         if (r != null) { if (first) r.run(); return true; }
         if (webShown() && sheet.getVisibility() != View.VISIBLE && bar == null && web != null) {
             if (c == KeyEvent.KEYCODE_DPAD_CENTER || c == KeyEvent.KEYCODE_ENTER) {
@@ -430,14 +592,14 @@ public class MainActivity extends Activity {
         if (okLong && (c == KeyEvent.KEYCODE_DPAD_CENTER || c == KeyEvent.KEYCODE_ENTER)) { if (!down) { okLong = false; okDown = false; } return true; }
         return super.dispatchKeyEvent(e);
     }
-    void tabFromKey(String t) { if (webShown()) goHome(); showTab(t, true); }
+    void tabFromKey(String t) { closeSheet(); mark(t); back = null; if (webShown()) goHome(); else render(null); tabView().requestFocus(); }
 
     @Override public void onBackPressed() {
         if (sheet.getVisibility() == View.VISIBLE) closeSheet();
         else if (bar != null) hideBar();
         else if (full != null) exitFull();
         else if (webShown()) { if (web != null && web.canGoBack() && !fresh) web.goBack(); else goHome(); }
-        else if (!"home".equals(tab)) showTab("home", true);
+        else if (page.hasFocus() && page.goal > 0 || !"home".equals(tab)) { if (page.hasFocus()) { tabView().requestFocus(); page.to(0, false); } else { mark("home"); render(null); tabView().requestFocus(); } }
         else super.onBackPressed();
     }
 }
